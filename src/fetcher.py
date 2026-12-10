@@ -93,6 +93,7 @@ def _parse_feed_entries(content, feed_info: Dict, cutoff_time: datetime) -> List
                 "link": entry.get("link", ""),
                 "published": pub_date,
                 "source": feed_info["title"],
+                "source_url": feed_info.get("xmlUrl", ""),
                 "content": _extract_body(entry),
                 "tags": [],
                 "score": 0,

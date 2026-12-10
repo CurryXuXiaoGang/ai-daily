@@ -4,7 +4,7 @@ import json
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 
@@ -68,17 +68,22 @@ def parse_opml(opml_path: str) -> List[Dict]:
     return feeds
 
 
-def merge_sources(sources_config: Dict) -> List[Dict]:
-    """合并base_opml + add - block，以xmlUrl为key去重"""
+def merge_sources(sources_config: Dict, overlay: Optional[Dict] = None) -> List[Dict]:
+    """合并base_opml + add - block，以xmlUrl为key去重。
+
+    overlay 为反馈状态（含 sources_add / sources_block），叠加在 config 之上。
+    """
+    overlay = overlay or {}
+
     # 1. 解析base OPML
     base = parse_opml(sources_config.get("base_opml", ""))
 
     # 2. 添加自定义源
-    add_list = sources_config.get("add", [])
+    add_list = sources_config.get("add", []) + overlay.get("sources_add", [])
     all_sources = base + add_list
 
     # 3. 应用block (以xmlUrl匹配)
-    block_list = sources_config.get("block", [])
+    block_list = sources_config.get("block", []) + overlay.get("sources_block", [])
     block_urls = {b.get("xmlUrl", "") for b in block_list}
     filtered = [s for s in all_sources if s.get("xmlUrl", "") not in block_urls]
 
