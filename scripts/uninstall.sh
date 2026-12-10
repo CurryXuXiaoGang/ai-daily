@@ -12,12 +12,14 @@ fi
 
 echo "🛑 停止并禁用 timer..."
 sudo systemctl disable --now dnews-fetch.timer dnews-push.timer 2>/dev/null || true
+sudo systemctl disable --now dnews-feedback.service 2>/dev/null || true
 
 echo "🧹 清理单元文件..."
 sudo rm -f /etc/systemd/system/dnews-fetch.service \
            /etc/systemd/system/dnews-fetch.timer \
            /etc/systemd/system/dnews-push.service \
-           /etc/systemd/system/dnews-push.timer
+           /etc/systemd/system/dnews-push.timer \
+           /etc/systemd/system/dnews-feedback.service
 
 echo "🧹 清理日志保留策略 drop-in..."
 sudo rm -f /etc/systemd/journald@dnews.conf.d/retention.conf

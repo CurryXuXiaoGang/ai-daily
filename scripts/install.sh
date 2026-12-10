@@ -99,6 +99,16 @@ sudo install -m 644 "$STAGE_DIR/dnews-fetch.timer"   /etc/systemd/system/
 sudo install -m 644 "$STAGE_DIR/dnews-push.service"  /etc/systemd/system/
 sudo install -m 644 "$STAGE_DIR/dnews-push.timer"    /etc/systemd/system/
 
+# 反馈机器人（常驻服务，仅 feedback.enabled 时渲染）
+FEEDBACK_ENABLED=0
+if [[ -f "$STAGE_DIR/dnews-feedback.service" ]]; then
+    sudo install -m 644 "$STAGE_DIR/dnews-feedback.service" /etc/systemd/system/
+    FEEDBACK_ENABLED=1
+else
+    sudo systemctl disable --now dnews-feedback.service 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/dnews-feedback.service
+fi
+
 # 日志保留策略（journald 命名空间 drop-in）
 sudo mkdir -p /etc/systemd/journald@dnews.conf.d
 sudo install -m 644 "$STAGE_DIR/journald-dnews.conf" \
@@ -123,6 +133,11 @@ sudo systemctl enable dnews-fetch.timer dnews-push.timer
 # 再 restart 强制按新单元文件重置内存中的 timer 状态
 # （enable --now 对已运行的 timer 是 no-op，无法应用新 OnCalendar/OnActiveSec 等改动）
 sudo systemctl restart dnews-fetch.timer dnews-push.timer
+if [[ "$FEEDBACK_ENABLED" -eq 1 ]]; then
+    sudo systemctl enable dnews-feedback.service
+    sudo systemctl restart dnews-feedback.service
+    echo "✓ 反馈机器人 dnews-feedback.service 已启动"
+fi
 echo ""
 
 # ─── 完成 ───────────────────────────────────────────────────
