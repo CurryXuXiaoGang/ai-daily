@@ -59,15 +59,15 @@ class FeedbackClient(discord.Client):
             message.content or "",
         ):
             return
-        incoming = IncomingMessage(
-            id=str(message.id),
-            author_id=str(message.author.id),
-            author_is_bot=message.author.bot,
-            channel_id=str(message.channel.id),
-            content=message.content,
-            quoted_text=await _quoted_text(message),
-        )
         try:
+            incoming = IncomingMessage(
+                id=str(message.id),
+                author_id=str(message.author.id),
+                author_is_bot=message.author.bot,
+                channel_id=str(message.channel.id),
+                content=message.content,
+                quoted_text=await _quoted_text(message),
+            )
             reply = await self.handler.handle(incoming)
         except Exception as e:
             print(f"❌ 处理消息失败: {e}")
