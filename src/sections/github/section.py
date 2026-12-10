@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Dict, Optional, Tuple
 
 from src.config import get_timezone
+from src.feedback.apply import load_feedback_state, render_preferences
 from src.sections.github.repo_enricher import enrich_repos
 from src.sections.github.trending_scraper import (
     fetch_trending_page,
@@ -97,7 +98,11 @@ async def run_github_section(
 
     # 6. LLM 总结
     print(f"🤖 GH: summarize {len(enriched)} 个候选...")
-    md, err = await summarize_github_trending(enriched, config["llm"])
+    md, err = await summarize_github_trending(
+        enriched,
+        config["llm"],
+        user_preferences=render_preferences(load_feedback_state(config)),
+    )
     if err:
         return "", f"summarize_github_trending: {err}"
     print(f"✅ GH: 板块输出 {len(md or '')} chars")

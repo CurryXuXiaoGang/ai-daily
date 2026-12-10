@@ -46,7 +46,7 @@ async def test_marks_empty_sections_for_llm():
     cfg = _cfg()
     captured = {}
 
-    async def fake_gen(sections, config):
+    async def fake_gen(sections, config, user_preferences=""):
         captured["sections"] = sections
         return "insights md", None
 

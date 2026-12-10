@@ -190,7 +190,9 @@ async def check_llm_available(config: Dict, timeout_seconds: int = 15) -> str:
     return response_text
 
 
-def _build_batch_prompt(entries: List[Dict], prompt_path: str = None) -> str:
+def _build_batch_prompt(
+    entries: List[Dict], prompt_path: str = None, user_preferences: str = ""
+) -> str:
     """构建批量评分prompt"""
     # 构建entries JSON列表（只包含必要字段）
     entries_for_llm = []
@@ -211,7 +213,9 @@ def _build_batch_prompt(entries: List[Dict], prompt_path: str = None) -> str:
     if prompt_path is None:
         prompt_path = "prompts/score_batch.md"
 
-    return load_prompt(prompt_path, entries_json=entries_json)
+    return load_prompt(
+        prompt_path, entries_json=entries_json, user_preferences=user_preferences
+    )
 
 
 def _parse_llm_json_response(response: str) -> List[Dict]:
@@ -298,7 +302,7 @@ def _parse_score_response(response: str) -> List[Dict]:
 
 
 def _split_entries_for_batch(
-    entries: List[Dict], max_prompt_chars: int = 10000
+    entries: List[Dict], max_prompt_chars: int = 10000, user_preferences: str = ""
 ) -> List[List[Dict]]:
     """将entries分成多个批次，每批不超过max_prompt_chars字符"""
     if not entries:
@@ -309,7 +313,7 @@ def _split_entries_for_batch(
     current_chars = 0
 
     # 预留prompt模板和JSON包装的空间
-    overhead = len(_build_batch_prompt([])) + 500
+    overhead = len(_build_batch_prompt([], user_preferences=user_preferences)) + 500
 
     for entry in entries:
         # 估算该entry在JSON中的字符数
@@ -381,12 +385,15 @@ def _reconcile_batch_results(
 
 
 async def _score_single_batch(
-    entries: List[Dict], config: Dict, batch_index: int = 0
+    entries: List[Dict],
+    config: Dict,
+    batch_index: int = 0,
+    user_preferences: str = "",
 ) -> Tuple[List[Dict], List[str]]:
     """对单批entries进行评分"""
     # 从config获取批量评分提示词路径
     prompt_path = config.get("prompts", {}).get("score_batch", "prompts/score_batch.md")
-    prompt = _build_batch_prompt(entries, prompt_path)
+    prompt = _build_batch_prompt(entries, prompt_path, user_preferences)
 
     try:
         response = await call_llm(
@@ -406,7 +413,7 @@ async def _score_single_batch(
 
 
 async def score_batch(
-    entries: List[Dict], config: Dict
+    entries: List[Dict], config: Dict, user_preferences: str = ""
 ) -> Tuple[List[Dict], List[str]]:
     """
     批量评分 - 智能分批处理
@@ -423,12 +430,14 @@ async def score_batch(
     max_concurrent_batches = config.get("max_concurrent_batches", 3)
 
     # 分批
-    batches = _split_entries_for_batch(entries, max_prompt_chars)
+    batches = _split_entries_for_batch(entries, max_prompt_chars, user_preferences)
     print(f"📦 分成 {len(batches)} 个批次评分 (共 {len(entries)} 条)")
 
     # 如果只有一批，直接处理
     if len(batches) == 1:
-        scores, errors = await _score_single_batch(batches[0], config, batch_index=0)
+        scores, errors = await _score_single_batch(
+            batches[0], config, batch_index=0, user_preferences=user_preferences
+        )
         return _merge_scores(entries, scores), errors
 
     # 多批并行处理（限制并发数）
@@ -436,7 +445,12 @@ async def score_batch(
 
     async def score_with_limit(batch_index: int, batch: List[Dict]):
         async with semaphore:
-            return await _score_single_batch(batch, config, batch_index=batch_index)
+            return await _score_single_batch(
+                batch,
+                config,
+                batch_index=batch_index,
+                user_preferences=user_preferences,
+            )
 
     # 并发处理所有批次
     batch_tasks = [
@@ -520,6 +534,7 @@ async def compose_digest(
     context: List[Dict],
     config: Dict,
     recent_push_context: str = "",
+    user_preferences: str = "",
 ) -> str:
     """生成定时汇总推送内容
 
@@ -550,6 +565,7 @@ async def compose_digest(
         context="\n\n".join(context_text),
         recent_push_context=recent_push_context,
         date=datetime.now().strftime("%Y-%m-%d"),
+        user_preferences=user_preferences,
     )
 
     try:
@@ -559,7 +575,7 @@ async def compose_digest(
 
 
 async def summarize_github_trending(
-    enriched_repos: List[Dict], config: Dict
+    enriched_repos: List[Dict], config: Dict, user_preferences: str = ""
 ) -> Tuple[str, Optional[str]]:
     """GH 板块总结:从 enriched 候选中选 1-max_items + 写 markdown。不传历史上下文。"""
     prompt_path = config.get("prompts", {}).get(
@@ -572,6 +588,7 @@ async def summarize_github_trending(
         prompt_path,
         repos_json=json.dumps(enriched_repos, ensure_ascii=False, indent=2),
         max_items=max_items,
+        user_preferences=user_preferences,
     )
     try:
         return await call_llm(prompt, config), None
@@ -582,7 +599,7 @@ async def summarize_github_trending(
 
 
 async def select_ai_related_hn(
-    candidates: List[Dict], k: int, config: Dict
+    candidates: List[Dict], k: int, config: Dict, user_preferences: str = ""
 ) -> Tuple[List[str], Optional[str]]:
     """轻 LLM:从 HN 首页候选元数据中挑 k 个 AI 相关 id。
 
@@ -605,6 +622,7 @@ async def select_ai_related_hn(
         prompt_path,
         k=k,
         candidates_json=json.dumps(slim, ensure_ascii=False, indent=2),
+        user_preferences=user_preferences,
     )
     try:
         response = await call_llm(prompt, config)
@@ -645,7 +663,7 @@ async def summarize_hackernews(
 
 
 async def generate_trend_insights(
-    sections: Dict[str, str], config: Dict
+    sections: Dict[str, str], config: Dict, user_preferences: str = ""
 ) -> Tuple[str, Optional[str]]:
     """输入三段成品,返回洞察段 markdown(含 frontmatter)。"""
     prompt_path = config.get("prompts", {}).get("insights", "prompts/insights.md")
@@ -654,6 +672,7 @@ async def generate_trend_insights(
         rss=sections.get("rss", ""),
         github=sections.get("github", ""),
         hackernews=sections.get("hackernews", ""),
+        user_preferences=user_preferences,
     )
     try:
         return await call_llm(prompt, config), None
