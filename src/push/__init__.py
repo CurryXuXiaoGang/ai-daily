@@ -6,6 +6,7 @@ from .base import PushPlatform
 from .discord import DiscordPlatform
 from .feishu import FeishuPlatform
 from .custom import CustomPlatform
+from .log import LogPlatform
 
 
 def create_platform(name: str, config: Dict) -> Optional[PushPlatform]:
@@ -14,6 +15,7 @@ def create_platform(name: str, config: Dict) -> Optional[PushPlatform]:
         "discord": DiscordPlatform,
         "feishu": FeishuPlatform,
         "custom": CustomPlatform,
+        "log": LogPlatform,
     }
 
     if name not in platforms:

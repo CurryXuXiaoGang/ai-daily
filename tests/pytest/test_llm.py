@@ -1,8 +1,10 @@
 """LLM模块测试"""
 
+import asyncio
 import json
 import pytest
 import sys
+import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch, AsyncMock, MagicMock
@@ -16,6 +18,7 @@ from llm import (
     _build_batch_prompt,
     _merge_scores,
     _score_single_batch,
+    _resolve_api_key,
     call_llm,
     check_llm_available,
     generate_immediate_push,
@@ -192,10 +195,341 @@ class TestCallLlm:
 
     @pytest.mark.asyncio
     async def test_call_llm_missing_key(self):
-        config = {"model": "gpt-4", "apiKeyName": "MISSING_KEY"}
+        config = {"provider": "deepseek", "model": "m", "apiKeyName": "MISSING_KEY"}
 
         with pytest.raises(ValueError, match="未设置MISSING_KEY"):
             await call_llm("Test prompt", config)
+
+
+CLAUDE_SSO_CONFIG = {
+    "provider": "claude",
+    "model": "m",
+    "baseUrl": "http://x/v1",
+    "sso": True,
+    "apiKeyCommand": "printf k",
+}
+
+
+class _FakeResp:
+    status = 200
+    content = "OK"
+
+    async def json(self):
+        return {"choices": [{"message": {"content": _FakeResp.content}}]}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeSession:
+    sent = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def post(self, url, headers=None, json=None):
+        _FakeSession.sent.append({"url": url, "headers": headers, "json": json})
+        return _FakeResp()
+
+
+class TestCallLlmPayload:
+    """测试 call_llm 请求体:max_tokens 可选透传"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_session(self):
+        _FakeSession.sent = []
+        _FakeResp.content = "OK"
+        with patch("aiohttp.ClientSession", _FakeSession):
+            yield
+
+    @pytest.mark.asyncio
+    async def test_text_response_outer_fence_stripped(self):
+        _FakeResp.content = "```markdown\n---\ntitle: t\n---\nbody\n```"
+        config = dict(CLAUDE_SSO_CONFIG)
+        assert await call_llm("hi", config) == "---\ntitle: t\n---\nbody"
+
+    @pytest.mark.asyncio
+    async def test_json_mode_response_left_as_is(self):
+        _FakeResp.content = '```json\n{"items": []}\n```'
+        config = dict(CLAUDE_SSO_CONFIG)
+        result = await call_llm("hi", config, response_format={"type": "json_object"})
+        assert result == _FakeResp.content
+
+    @pytest.mark.asyncio
+    async def test_max_tokens_sent_when_configured(self):
+        config = {**CLAUDE_SSO_CONFIG, "max_tokens": 16000}
+        assert await call_llm("hi", config) == "OK"
+        assert _FakeSession.sent[0]["json"]["max_tokens"] == 16000
+        assert _FakeSession.sent[0]["headers"]["Authorization"] == "Bearer k"
+
+    @pytest.mark.asyncio
+    async def test_max_tokens_omitted_by_default(self):
+        config = dict(CLAUDE_SSO_CONFIG)
+        await call_llm("hi", config)
+        assert "max_tokens" not in _FakeSession.sent[0]["json"]
+
+
+class TestResolveApiKey:
+    """测试凭证获取:sso 开启时执行 apiKeyCommand,否则读环境变量"""
+
+    @pytest.mark.asyncio
+    async def test_sso_command_stdout_used_as_key(self):
+        config = {
+            "provider": "claude",
+            "sso": True,
+            "apiKeyCommand": "printf 'token-from-helper\\n'",
+        }
+        assert await _resolve_api_key(config) == "token-from-helper"
+
+    @pytest.mark.asyncio
+    async def test_command_ignored_when_sso_off(self):
+        config = {
+            "provider": "deepseek",
+            "sso": False,
+            "apiKeyCommand": "printf cmd-key",
+            "apiKeyName": "SOME_KEY",
+        }
+        with patch.dict("os.environ", {"SOME_KEY": "env-key"}):
+            assert await _resolve_api_key(config) == "env-key"
+
+    @pytest.mark.asyncio
+    async def test_sso_without_command_raises(self):
+        config = {"provider": "claude", "sso": True}
+        with pytest.raises(ValueError, match="apiKeyCommand"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_sso_command_failure_raises_with_stderr(self):
+        config = {
+            "provider": "claude",
+            "sso": True,
+            "apiKeyCommand": "echo 'sign in again' >&2; exit 1",
+        }
+        with pytest.raises(RuntimeError, match="sign in again"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_sso_command_empty_output_raises(self):
+        config = {"provider": "claude", "sso": True, "apiKeyCommand": "true"}
+        with pytest.raises(RuntimeError, match="apiKeyCommand"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_env_key_name_configurable(self):
+        config = {"provider": "deepseek", "apiKeyName": "SOME_KEY"}
+        with patch.dict("os.environ", {"SOME_KEY": "env-key"}):
+            assert await _resolve_api_key(config) == "env-key"
+
+    @pytest.mark.asyncio
+    async def test_deepseek_default_key_name(self):
+        config = {"provider": "deepseek"}
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "ds-key"}):
+            assert await _resolve_api_key(config) == "ds-key"
+
+    @pytest.mark.asyncio
+    async def test_claude_default_key_name(self):
+        config = {"provider": "claude"}
+        with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "an-key"}):
+            assert await _resolve_api_key(config) == "an-key"
+
+
+class TestProviderSettings:
+    """测试 provider 开关:默认值与校验"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_session(self):
+        _FakeSession.sent = []
+        _FakeResp.content = "OK"
+        with patch("aiohttp.ClientSession", _FakeSession):
+            yield
+
+    @pytest.mark.asyncio
+    async def test_unknown_provider_raises(self):
+        config = {"provider": "openai", "model": "m", "baseUrl": "http://x/v1"}
+        with pytest.raises(ValueError, match="provider.*deepseek.*claude"):
+            await call_llm("hi", config)
+
+    @pytest.mark.asyncio
+    async def test_missing_provider_raises(self):
+        config = {"model": "m", "baseUrl": "http://x/v1"}
+        with pytest.raises(ValueError, match="provider"):
+            await call_llm("hi", config)
+
+    @pytest.mark.asyncio
+    async def test_deepseek_defaults_base_url_and_env_key(self):
+        config = {"provider": "deepseek", "model": "m"}
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "ds-key"}):
+            assert await call_llm("hi", config) == "OK"
+        sent = _FakeSession.sent[0]
+        assert sent["url"] == "https://api.deepseek.com/chat/completions"
+        assert sent["headers"]["Authorization"] == "Bearer ds-key"
+        assert sent["json"]["model"] == "m"
+
+    @pytest.mark.asyncio
+    async def test_deepseek_base_url_overridable(self):
+        config = {"provider": "deepseek", "model": "m", "baseUrl": "http://proxy/v1"}
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "ds-key"}):
+            await call_llm("hi", config)
+        assert _FakeSession.sent[0]["url"] == "http://proxy/v1/chat/completions"
+
+    @pytest.mark.asyncio
+    async def test_claude_requires_base_url(self):
+        config = {k: v for k, v in CLAUDE_SSO_CONFIG.items() if k != "baseUrl"}
+        with pytest.raises(ValueError, match="baseUrl"):
+            await call_llm("hi", config)
+
+    @pytest.mark.asyncio
+    async def test_model_required(self):
+        config = {k: v for k, v in CLAUDE_SSO_CONFIG.items() if k != "model"}
+        with pytest.raises(ValueError, match="model"):
+            await call_llm("hi", config)
+
+    @pytest.mark.asyncio
+    async def test_claude_sso_sends_command_token_to_configured_url(self):
+        assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "OK"
+        sent = _FakeSession.sent[0]
+        assert sent["url"] == "http://x/v1/chat/completions"
+        assert sent["headers"]["Authorization"] == "Bearer k"
+
+
+class _FakeBoto3:
+    """假 boto3:既充当模块(client)又充当 Secrets Manager 客户端(get_secret_value)"""
+
+    def __init__(self):
+        self.client_args = []
+        self.secret_ids = []
+        self.secret_string = "sk-from-sm"
+        self.error = None
+        self.delay = 0
+
+    def client(self, service, region_name=None):
+        self.client_args.append((service, region_name))
+        return self
+
+    def get_secret_value(self, SecretId):
+        self.secret_ids.append(SecretId)
+        time.sleep(self.delay)
+        if self.error:
+            raise self.error
+        if self.secret_string is None:
+            return {"SecretBinary": b"raw"}
+        return {"SecretString": self.secret_string}
+
+
+@pytest.fixture
+def fake_boto3(monkeypatch):
+    import llm as llm_module
+
+    fake = _FakeBoto3()
+    llm_module._secret_cache.clear()
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.setitem(sys.modules, "boto3", fake)
+    yield fake
+    llm_module._secret_cache.clear()
+
+
+class TestSecretsManagerKey:
+    """secretId 配置后从 Secrets Manager 取纯文本 key,优先级: sso > secretId > 环境变量"""
+
+    CONFIG = {"provider": "deepseek", "secretId": "prod/ds"}
+
+    @pytest.mark.asyncio
+    async def test_plain_text_secret_used_as_key(self, fake_boto3):
+        assert await _resolve_api_key(dict(self.CONFIG)) == "sk-from-sm"
+        assert fake_boto3.client_args[0][0] == "secretsmanager"
+        assert fake_boto3.secret_ids == ["prod/ds"]
+
+    @pytest.mark.asyncio
+    async def test_surrounding_whitespace_stripped(self, fake_boto3):
+        fake_boto3.secret_string = "sk-from-sm\n"
+        assert await _resolve_api_key(dict(self.CONFIG)) == "sk-from-sm"
+
+    @pytest.mark.asyncio
+    async def test_region_from_config(self, fake_boto3):
+        config = {**self.CONFIG, "awsRegion": "us-east-1"}
+        await _resolve_api_key(config)
+        assert fake_boto3.client_args[0][1] == "us-east-1"
+
+    @pytest.mark.asyncio
+    async def test_region_falls_back_to_aws_region_env(self, fake_boto3, monkeypatch):
+        monkeypatch.setenv("AWS_REGION", "ap-southeast-1")
+        await _resolve_api_key(dict(self.CONFIG))
+        assert fake_boto3.client_args[0][1] == "ap-southeast-1"
+
+    @pytest.mark.asyncio
+    async def test_fetched_once_per_process(self, fake_boto3):
+        await _resolve_api_key(dict(self.CONFIG))
+        await _resolve_api_key(dict(self.CONFIG))
+        assert fake_boto3.secret_ids == ["prod/ds"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_first_calls_fetch_once(self, fake_boto3):
+        fake_boto3.delay = 0.05
+        keys = await asyncio.gather(
+            *[_resolve_api_key(dict(self.CONFIG)) for _ in range(3)]
+        )
+        assert keys == ["sk-from-sm"] * 3
+        assert fake_boto3.secret_ids == ["prod/ds"]
+
+    @pytest.mark.asyncio
+    async def test_sso_takes_precedence_over_secret_id(self, fake_boto3):
+        config = {
+            **self.CONFIG,
+            "provider": "claude",
+            "sso": True,
+            "apiKeyCommand": "printf cmd-key",
+        }
+        assert await _resolve_api_key(config) == "cmd-key"
+        assert fake_boto3.secret_ids == []
+
+    @pytest.mark.asyncio
+    async def test_without_secret_id_env_used_and_boto3_untouched(self, fake_boto3):
+        config = {"provider": "deepseek"}
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "ds-key"}):
+            assert await _resolve_api_key(config) == "ds-key"
+        assert fake_boto3.client_args == []
+
+    @pytest.mark.asyncio
+    async def test_fetch_error_wrapped_with_secret_id(self, fake_boto3):
+        fake_boto3.error = Exception("AccessDeniedException")
+        with pytest.raises(RuntimeError, match="Secrets Manager.*prod/ds.*AccessDenied"):
+            await _resolve_api_key(dict(self.CONFIG))
+
+    @pytest.mark.asyncio
+    async def test_binary_secret_rejected(self, fake_boto3):
+        fake_boto3.secret_string = None
+        with pytest.raises(RuntimeError, match="纯文本"):
+            await _resolve_api_key(dict(self.CONFIG))
+
+    @pytest.mark.asyncio
+    async def test_call_llm_sends_secret_as_bearer(self, fake_boto3):
+        _FakeSession.sent = []
+        _FakeResp.content = "OK"
+        config = {**self.CONFIG, "model": "m"}
+        with patch("aiohttp.ClientSession", _FakeSession):
+            assert await call_llm("hi", config) == "OK"
+        sent = _FakeSession.sent[0]
+        assert sent["url"] == "https://api.deepseek.com/chat/completions"
+        assert sent["headers"]["Authorization"] == "Bearer sk-from-sm"
+
+
+class TestPromptDefaults:
+    """llm.prompts 缺省时,代码内的默认路径必须指向真实存在的文件"""
+
+    @pytest.mark.asyncio
+    async def test_immediate_push_default_prompt_file_exists(self):
+        with patch("llm.call_llm", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = "body"
+            result, error = await generate_immediate_push([{"title": "t"}], {})
+
+        assert error is None
+        assert result == "body"
 
 
 class TestLlmHealthCheck:

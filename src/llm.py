@@ -4,11 +4,16 @@ import asyncio
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from src.markdown_utils import normalize_str_list, parse_frontmatter
+from src.markdown_utils import (
+    normalize_str_list,
+    parse_frontmatter,
+    strip_outer_code_fence,
+)
 
 
 def load_prompt(prompt_path: str, **kwargs) -> str:
@@ -37,17 +42,101 @@ def load_prompt(prompt_path: str, **kwargs) -> str:
     return template
 
 
-async def call_llm(
-    prompt: str, config: Dict, response_format: Optional[Dict] = None
-) -> str:
-    """调用LLM API - 统一使用OpenAI兼容接口"""
-    model = config.get("model", "gpt-4o-mini")
-    base_url = config.get("baseUrl", "https://api.openai.com/v1")
-    api_key_name = config.get("apiKeyName", "OPENAI_API_KEY")
+_PROVIDERS = {
+    "deepseek": {
+        "baseUrl": "https://api.deepseek.com",
+        "apiKeyName": "DEEPSEEK_API_KEY",
+    },
+    "claude": {"apiKeyName": "ANTHROPIC_API_KEY"},
+}
+
+
+def _setting(config: Dict, key: str) -> Optional[str]:
+    """取 LLM 配置项:显式配置优先,否则用 provider 默认值;provider 非法则报错"""
+    provider = config.get("provider")
+    if provider not in _PROVIDERS:
+        raise ValueError(
+            f"不支持的 llm.provider: {provider!r}(可选: {' / '.join(_PROVIDERS)})"
+        )
+    return config.get(key) or _PROVIDERS[provider].get(key)
+
+
+_secret_cache: Dict[Tuple[str, Optional[str]], str] = {}
+_secret_lock = threading.Lock()
+
+
+def _fetch_secret(secret_id: str, region: Optional[str]) -> str:
+    """同步取 Secrets Manager 纯文本密钥并在进程内缓存;加锁保证并发首次调用也只请求一次"""
+    cache_key = (secret_id, region)
+    with _secret_lock:
+        if cache_key not in _secret_cache:
+            try:
+                import boto3
+
+                client = boto3.client("secretsmanager", region_name=region)
+                value = client.get_secret_value(SecretId=secret_id).get("SecretString")
+            except Exception as exc:
+                raise RuntimeError(
+                    f"从 Secrets Manager 读取 {secret_id} 失败: {exc}"
+                ) from exc
+            if not value or not value.strip():
+                raise RuntimeError(
+                    f"Secrets Manager 中 {secret_id} 没有纯文本内容(仅支持纯文本密钥)"
+                )
+            _secret_cache[cache_key] = value.strip()
+        return _secret_cache[cache_key]
+
+
+async def _resolve_api_key(config: Dict) -> str:
+    """取 LLM 凭证,优先级:
+    sso 开启 → 每次执行 apiKeyCommand 取 stdout(token 会过期,不缓存);
+    配了 secretId → 从 Secrets Manager 取(进程内缓存);
+    否则读环境变量
+    """
+    api_key_name = _setting(config, "apiKeyName")
+
+    if config.get("sso"):
+        command = config.get("apiKeyCommand")
+        if not command:
+            raise ValueError("llm.sso 已开启但未配置 apiKeyCommand")
+        proc = await asyncio.create_subprocess_shell(
+            command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            detail = stderr.decode(errors="replace").strip()
+            raise RuntimeError(
+                f"apiKeyCommand 执行失败(exit {proc.returncode}): {detail}"
+            )
+        token = stdout.decode(errors="replace").strip()
+        if not token:
+            raise RuntimeError("apiKeyCommand 未输出任何内容")
+        return token
+
+    secret_id = config.get("secretId")
+    if secret_id:
+        region = config.get("awsRegion") or os.environ.get("AWS_REGION")
+        return await asyncio.to_thread(_fetch_secret, secret_id, region)
 
     api_key = os.environ.get(api_key_name)
     if not api_key:
         raise ValueError(f"未设置{api_key_name}环境变量")
+    return api_key
+
+
+async def call_llm(
+    prompt: str, config: Dict, response_format: Optional[Dict] = None
+) -> str:
+    """调用LLM API - deepseek / claude 均走OpenAI兼容接口"""
+    base_url = _setting(config, "baseUrl")
+    if not base_url:
+        raise ValueError("未配置 llm.baseUrl")
+    model = config.get("model")
+    if not model:
+        raise ValueError("未配置 llm.model")
+    api_key = await _resolve_api_key(config)
 
     import aiohttp
 
@@ -61,6 +150,8 @@ async def call_llm(
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.3,
     }
+    if config.get("max_tokens"):
+        payload["max_tokens"] = config["max_tokens"]
     if response_format is not None:
         payload["response_format"] = response_format
 
@@ -73,7 +164,10 @@ async def call_llm(
                 raise RuntimeError(f"LLM API错误: {resp.status} - {text}")
 
             data = await resp.json()
-            return data["choices"][0]["message"]["content"]
+            content = data["choices"][0]["message"]["content"]
+            if response_format is None:
+                content = strip_outer_code_fence(content)
+            return content
 
 
 async def check_llm_available(config: Dict, timeout_seconds: int = 15) -> str:
@@ -402,7 +496,7 @@ async def generate_immediate_push(
         recent_push_context: 近期推送上下文，用于去重
     """
     prompt_path = config.get("prompts", {}).get(
-        "immediate_push", "prompts/immediate_push.txt"
+        "immediate_push", "prompts/immediate_push.md"
     )
 
     # 直接使用传入的entries，转为JSON格式传给prompt

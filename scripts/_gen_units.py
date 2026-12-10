@@ -10,11 +10,28 @@ import sys
 from pathlib import Path
 
 
-def cron_to_oncalendar(expr: str) -> str:
+def timezone_name(hours) -> str:
+    """timezone_hours（整数小时偏移）→ systemd 可识别的时区名。
+
+    应用按 timezone_hours 解释 push_cron，OnCalendar 必须带同一时区，否则
+    systemd 会按服务器系统时区（AWS 默认 UTC）触发，早/晚报会错位。
+    """
+    if isinstance(hours, bool) or not isinstance(hours, int) or not -12 <= hours <= 14:
+        raise ValueError(
+            f"schedule.timezone_hours 必须是 -12~14 的整数小时偏移: {hours!r}"
+        )
+    if hours == 0:
+        return "UTC"
+    # IANA 的 Etc/GMT 符号与常规相反：UTC+8 写作 Etc/GMT-8
+    return f"Etc/GMT{-hours:+d}"
+
+
+def cron_to_oncalendar(expr: str, timezone_hours=None) -> str:
     """5 段 cron 表达式 → systemd OnCalendar 字符串。
 
     本项目 push_cron 只用到 minute/hour，其他位必须为 `*`。
     遇到不支持的语法直接报错，避免静默生成错误的 timer。
+    timezone_hours 为 None 时不加时区后缀，按系统时区触发（应用此时同样自动检测系统时区）。
     """
     parts = expr.split()
     if len(parts) != 5:
@@ -29,7 +46,10 @@ def cron_to_oncalendar(expr: str) -> str:
         raise ValueError(f"minute/hour 必须是整数: {expr}") from e
     if not (0 <= m <= 59 and 0 <= h <= 23):
         raise ValueError(f"minute/hour 越界: {expr}")
-    return f"*-*-* {h:02d}:{m:02d}:00"
+    calendar = f"*-*-* {h:02d}:{m:02d}:00"
+    if timezone_hours is None:
+        return calendar
+    return f"{calendar} {timezone_name(timezone_hours)}"
 
 
 def render(template_path: Path, variables: dict) -> str:
@@ -63,8 +83,9 @@ def main() -> int:
     push_crons = config["schedule"]["push_cron"]
     if not push_crons:
         raise ValueError("config.schedule.push_cron 不能为空")
+    timezone_hours = config["schedule"].get("timezone_hours")
     push_lines = "\n".join(
-        f"OnCalendar={cron_to_oncalendar(c)}" for c in push_crons
+        f"OnCalendar={cron_to_oncalendar(c, timezone_hours)}" for c in push_crons
     )
 
     log_retention = config.get("log", {}).get("retention_days", 7)

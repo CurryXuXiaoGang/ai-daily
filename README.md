@@ -136,9 +136,9 @@ cp config.json.example config.json
 ```json
 {
     "llm": {
-        "provider": "<whatever>",  # openai compatiable 
+        "provider": "deepseek",  # deepseek | claude
         "model": "<model id>",
-        "baseUrl": "<base url>",
+        "baseUrl": "<base url>",  # deepseek 可省略，默认 https://api.deepseek.com
         "apiKeyName": "DEEPSEEK_API_KEY", #your api key name in .env>
     },
     "push": {
@@ -197,7 +197,16 @@ uv run python -m src.main hackernews   # 单跑 Hacker News 板块,打印不推�
 
 首次运行会自动创建 `news-data/` 目录并开始抓取数据。
 
-> 若未配置推送渠道，则可以在 news-data 目录查看生成的push信息
+> 若未配置推送渠道，则可以在 news-data 目录查看生成的push信息，或启用 `push.log` 直接在终端查看
+
+**HTTPS 被代理拦截时**：python.org 版 Python 没有系统 CA，所有 HTTPS 请求会报 `CERTIFICATE_VERIFY_FAILED`。macOS 上把钥匙串证书导出后让 `ssl` 和 `requests` 都指向它即可，无需改代码：
+
+```bash
+security find-certificate -a -p /Library/Keychains/System.keychain \
+  /System/Library/Keychains/SystemRootCertificates.keychain \
+  ~/Library/Keychains/login.keychain-db > ~/.ai-daily-ca.pem
+export SSL_CERT_FILE=$HOME/.ai-daily-ca.pem REQUESTS_CA_BUNDLE=$HOME/.ai-daily-ca.pem
+```
 
 ---
 
@@ -318,10 +327,10 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
     // LLM配置
     "llm": {
-        "provider": "openai",  // 提供商类型，openai只是知名该api接口时openai接口兼容，代码中并无实际使用
-        "model": "x-ai/grok-4.1-fast",  // 模型名称
-        "baseUrl": "https://openrouter.ai/api/v1",  // API端点
-        "apiKeyName": "OPENROUTER_API_KEY",  // 环境变量名
+        "provider": "deepseek",  // 提供商：deepseek | claude
+        "model": "deepseek-v4-flash",  // 模型名称
+        "baseUrl": "https://api.deepseek.com",  // API端点（deepseek 可省略）
+        "apiKeyName": "DEEPSEEK_API_KEY",  // 环境变量名
         "max_prompt_chars": 128000,  // 单次prompt最大字符数
         "max_concurrent_batches": 3,  // 最大并发批次数
         "prompts": {  // prompt文件路径
@@ -341,6 +350,9 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
         "feishu": {
             "enabled": false,
             "apiKeyName": "FEISHU_WEBHOOK_URL"
+        },
+        "log": {
+            "enabled": true  // 仅打印到终端/journald，无需任何凭证
         }
     }
 }
@@ -381,7 +393,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟（默认30分钟） |
 | `fetch_lookback_minutes` | number | RSS 冗余缓存时间（分钟），必须大于 `fetch_interval_minutes`，用于防止 RSS 延迟导致漏读（默认120分钟） |
 | `push_cron` | array | 定时推送的 cron 表达式数组，支持多个时间点。**当天最早那次推送**自动作为「早报」触发 GitHub / Hacker News / 跨板块洞察三段；其余时段为默认 RSS digest。若只配置一条 cron,则每次推送都视为早报 |
-| `timezone_hours` | number | 时区偏移小时数，用于时间显示（8 = UTC+8 北京时间） |
+| `timezone_hours` | number | 时区偏移小时数（-12~14 的整数，8 = UTC+8 北京时间），用于时间显示和 `push_cron` 的解释。systemd 部署时会把它写进定时器，无需调整服务器系统时区；省略则全部跟随系统时区 |
 
 **cron 表达式说明：**
 
@@ -404,10 +416,15 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `provider` | string | LLM 提供商（支持 openai 兼容接口） |
-| `model` | string | 模型名称，如 `x-ai/grok-4.1-fast` |
-| `baseUrl` | string | API 端点，如 `https://openrouter.ai/api/v1` |
-| `apiKeyName` | string | 环境变量名称，系统会自动读取其值 |
+| `provider` | string | 必填，`deepseek` 或 `claude`，其他值启动检查会报错。两者都走 OpenAI 兼容的 `/chat/completions` 接口；deepseek 的 `baseUrl` 默认 `https://api.deepseek.com`，`apiKeyName` 默认 `DEEPSEEK_API_KEY`；claude 必须显式配置 `baseUrl`，`apiKeyName` 默认 `ANTHROPIC_API_KEY` |
+| `model` | string | 必填，模型名称，如 `deepseek-v4-flash` |
+| `baseUrl` | string | API 端点；deepseek 可省略，claude 必填 |
+| `apiKeyName` | string | 环境变量名称，系统会自动读取其值（本地模式，通常来自 `.env`）；`sso` 为 true 或配置了 `secretId` 时不使用 |
+| `secretId` | string | 可选。AWS Secrets Manager 中存放 LLM key 的密钥名或 ARN，密钥必须是**纯文本**（值即 key）。配置后改为从这里取 key，每个进程只取一次；与 `sso` 同时开启时 `sso` 优先。认证走 boto3 默认凭证链（如 EC2 实例角色，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue` 权限。属于部署环境配置：AWS 上的 `config.json` 配它，本地用 `.env` 时不要配 |
+| `awsRegion` | string | 可选，`secretId` 所在区域；省略则读环境变量 `AWS_REGION`，再由 boto3 按默认规则解析 |
+| `sso` | boolean | 可选，默认 `false`。为 `true` 时不读环境变量，改为每次调用 LLM 前执行 `apiKeyCommand` 获取 token（不缓存） |
+| `apiKeyCommand` | string | `sso` 为 `true` 时必填。shell 命令，stdout 作为 Bearer token；命令失败会抛错并带出 stderr。属于本机配置，只写在本地 `config.json`（已 gitignore） |
+| `max_tokens` | number | 可选。单次响应的最大输出 token。未设置时由服务端决定默认值——部分网关默认仅 4096，批量评分会被截断（`finish_reason=length`）导致解析失败，此时需显式设大（如 16000）并相应调小 `max_prompt_chars` |
 | `max_prompt_chars` | number | 单次 prompt 最大字符数，用于分批控制 |
 | `max_concurrent_batches` | number | 最大并发批次数 |
 | `prompts` | object | prompt 文件路径配置 |
@@ -420,6 +437,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `discord.apiKeyName` | string | Discord Webhook 的环境变量名 |
 | `feishu.enabled` | boolean | 是否启用飞书推送 |
 | `feishu.apiKeyName` | string | 飞书 Webhook 的环境变量名 |
+| `log.enabled` | boolean | 是否启用日志推送：把标题和正文打印到 stdout（systemd 下进 journald），含 LLM 异常通知，无需凭证，适合本地调试 |
 
 ### sections (早报扩展板块)
 
@@ -482,9 +500,9 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ```json
 "llm": {
-    "model": "anthropic/claude-3-opus",
-    "baseUrl": "https://openrouter.ai/api/v1",
-    "apiKeyName": "OPENROUTER_API_KEY"
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "apiKeyName": "DEEPSEEK_API_KEY"
 }
 ```
 

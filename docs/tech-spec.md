@@ -118,7 +118,8 @@ src/                       运行时代码
 └── push/                  推送平台抽象
     ├── base.py            PushPlatform 基类(validate_config / send)
     ├── discord.py
-    └── feishu.py
+    ├── feishu.py
+    └── log.py             打印到 stdout 的调试平台(本地/无外部渠道时使用)
 
 scripts/                   部署脚本(仅生产 systemd 部署使用)
 ├── install.sh             一键安装:uv sync → LLM check → 渲染单元 → 装入系统 → 启用
@@ -176,7 +177,7 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 | `fetch_interval_minutes` | systemd 部署下用 `OnUnitActiveSec` 实现，从上次任务**完成**开始计时（非日历对齐） |
 | `fetch_lookback_minutes` | 必须大于 `fetch_interval_minutes`，用作 RSS 延迟的冗余窗口，依赖 link 去重防止重复入库 |
 | `push_cron` | systemd 部署下**只支持 minute/hour 字段**，其他位必须为 `*`；不支持范围、列表、`*/N`。`loop` 模式下走 croniter，支持完整语法 |
-| `timezone_hours` | 整数小时偏移；用于显示和 cron 计算 |
+| `timezone_hours` | -12~14 的整数小时偏移；用于显示和 cron 计算。systemd 部署下 `push_cron` 的 `OnCalendar` 会带上同一时区（见下文），不依赖服务器系统时区；省略则应用与 systemd 都跟随系统时区 |
 
 ### log
 
@@ -185,6 +186,18 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 ### LLM
 
 `llm.max_prompt_chars` 决定批次切分粒度，`llm.max_concurrent_batches` 决定批次并发数。这两个值同时影响吞吐和单次推送的成本上限。
+
+Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都走 OpenAI 兼容的 `/chat/completions`。它决定 `baseUrl` 与 `apiKeyName` 的默认值（deepseek：`https://api.deepseek.com` / `DEEPSEEK_API_KEY`；claude：无默认 `baseUrl`，`apiKeyName` 默认 `ANTHROPIC_API_KEY`），显式配置优先；`model` 与最终的 `baseUrl` 必须有值。未知 provider 抛 `ValueError`，会被启动时的可用性检查拦下。
+
+凭证获取：`llm.sso` 为 true 时，`call_llm` 每次调用前执行 `llm.apiKeyCommand` 并以 stdout 作为 Bearer token，不缓存——token 会过期，由命令自己负责刷新。缺少 `apiKeyCommand` 抛 `ValueError`，命令非零退出或无输出抛 `RuntimeError`（带 stderr）。命令本身属于本机配置，只写在已 gitignore 的 `config.json`。
+
+`sso` 为 false 且配置了 `llm.secretId` 时（AWS 部署），从 Secrets Manager 读取该密钥的 `SecretString`（仅支持纯文本）作为 key；区域取 `llm.awsRegion`，缺省取 `AWS_REGION`；认证走 boto3 默认凭证链（EC2 实例角色等，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue`。`_fetch_secret` 在线程里执行 boto3 同步调用，按 `(secretId, region)` 在进程内缓存并加锁，并发首次调用也只请求一次——fetch/push 是一次性进程，密钥轮换后下次运行自然生效，`loop` 模式需重启。取不到、空值或二进制密钥抛 `RuntimeError`（带 secretId，不含密钥值）。
+
+两者都没开时读 `apiKeyName` 指向的环境变量（本地模式，通常来自 `.env`）。优先级：`sso` > `secretId` > 环境变量；"本地还是 AWS"只由各环境自己的 `config.json` 里有没有 `secretId` 决定，不做自动探测。仅 LLM key 走 Secrets Manager，webhook / GitHub token 仍在 `.env`。
+
+文本输出（`response_format` 为空的调用）若被整段包进一层 ``` 围栏（Claude 系模型常见），`call_llm` 会通过 `markdown_utils.strip_outer_code_fence` 剥掉，否则 frontmatter 正则（要求以 `---` 开头）失配，标题退回默认值且正文带围栏。内部含其他围栏的正文不会被误剥；JSON 模式不处理（解析器自带围栏容错）。
+
+`llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。
 
 ### 环境变量
 
@@ -206,7 +219,8 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 由 `scripts/_gen_units.py` 完成：
 
 - `fetch_interval_minutes` → `OnActiveSec` + `OnUnitActiveSec`（间隔触发，跟随上次完成时间）
-- `push_cron` → `OnCalendar`（日历触发，按指定时刻）
+- `push_cron` → `OnCalendar`（日历触发，按指定时刻）。设置了 `timezone_hours` 时渲染成带时区后缀的形式，如 UTC+8 → `*-*-* 08:00:00 Etc/GMT-8`（IANA 的 `Etc/GMT` 符号与常规相反），偏移为 0 → `UTC`。应用按 `timezone_hours` 解释 `push_cron`（早/晚报判定依赖它），若 `OnCalendar` 不带时区，systemd 会按服务器系统时区（AWS 默认 UTC）触发，早/晚报会互换。时区后缀要求服务器 systemd 支持日历表达式带时区、且装有 tzdata。部署前可用 `systemd-analyze calendar '*-*-* 08:00:00 Etc/GMT-8'` 验证表达式；部署后用 `systemctl list-timers 'dnews-*'`（install.sh 结尾会打印）核对下次触发时间
+- `timezone_hours` 不是 -12~14 的整数（如 5.5）时 install 阶段直接报错（`Etc/GMT` 只有整点偏移）
 - 不支持的 cron 语法（范围、列表、`*/N` 在 minute/hour、非 `*` 的 day/month/dow）在 install 阶段直接报错
 
 ### 日志

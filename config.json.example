@@ -47,7 +47,7 @@
         "timeout": 10
     },
     "llm": {
-        "provider": "openai",
+        "provider": "deepseek",
         "model": "deepseek-v4-flash",
         "baseUrl": "https://api.deepseek.com",
         "apiKeyName": "DEEPSEEK_API_KEY",
@@ -71,6 +71,9 @@
         "feishu": {
             "enabled": true,
             "apiKeyName": "FEISHU_WEBHOOK_URL"
+        },
+        "log": {
+            "enabled": false
         }
     },
     "sources": {

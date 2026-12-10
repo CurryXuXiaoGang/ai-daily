@@ -36,7 +36,12 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.config import get_timezone, load_config
-from src.llm import compose_digest, generate_immediate_push, score_batch
+from src.llm import (
+    _resolve_api_key,
+    compose_digest,
+    generate_immediate_push,
+    score_batch,
+)
 from src.push import send_to_platforms
 from src.storage import read_fetch_data, save_fetch_file
 
@@ -139,15 +144,15 @@ async def run_llm_test():
     config = load_config()
     llm_config = config["llm"]
 
-    print(f"   ✓ 提供商: {llm_config.get('provider', 'openai')}")
+    print(f"   ✓ 提供商: {llm_config.get('provider', 'N/A')}")
     print(f"   ✓ 模型: {llm_config.get('model', 'N/A')}")
     print(f"   ✓ BaseURL: {llm_config.get('baseUrl', 'N/A')}")
 
     # 检查API key
-    api_key_name = llm_config.get("apiKeyName", "OPENAI_API_KEY")
-    api_key = os.environ.get(api_key_name)
-    if not api_key:
-        print(f"\n❌ 未设置环境变量: {api_key_name}")
+    try:
+        api_key = await _resolve_api_key(llm_config)
+    except Exception as e:
+        print(f"\n❌ 获取 LLM 凭证失败: {e}")
         return False
 
     print(f"   ✓ API Key: {api_key[:10]}...")

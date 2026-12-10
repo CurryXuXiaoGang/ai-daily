@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from push.discord import DiscordPlatform
 from push.feishu import FeishuPlatform
+from push.log import LogPlatform
 from push import create_platform
 
 
@@ -159,6 +160,36 @@ class TestFeishuPlatform:
         with patch.dict(os.environ, {"FEISHU_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/test"}):
             platform = FeishuPlatform(config)
             assert platform.validate_config(config) is True
+
+
+class TestLogPlatform:
+    """测试日志推送（打印到 stdout）"""
+
+    def test_validate_config_enabled(self):
+        assert LogPlatform({"enabled": True}).validate_config({"enabled": True}) is True
+
+    def test_validate_config_disabled(self):
+        assert LogPlatform({}).validate_config({"enabled": False}) is False
+        assert LogPlatform({}).validate_config({}) is False
+
+    @pytest.mark.asyncio
+    async def test_send_prints_title_and_content(self, capsys):
+        await LogPlatform({"enabled": True}).send("正文内容", "标题", {"k": "v"})
+        out = capsys.readouterr().out
+        assert "标题" in out
+        assert "正文内容" in out
+
+    @pytest.mark.asyncio
+    async def test_send_without_title(self, capsys):
+        await LogPlatform({"enabled": True}).send("only body")
+        assert "only body" in capsys.readouterr().out
+
+    def test_factory_creates_log_platform(self):
+        platform = create_platform("log", {"enabled": True})
+        assert isinstance(platform, LogPlatform)
+
+    def test_factory_disabled_log_returns_none(self):
+        assert create_platform("log", {"enabled": False}) is None
 
 
 class TestPushFactory:

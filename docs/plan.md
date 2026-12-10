@@ -32,9 +32,41 @@
 | 状态追踪 | 文件时间戳 | 无需外部数据库 |
 | RSS延迟防护 | fetch_lookback_minutes | 防止RSS延迟导致漏读 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
+| LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
+| 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取纯文本 key；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
+| 推送定时器时区 | `_gen_units.py` 把 `schedule.timezone_hours` 渲染进 `OnCalendar`（`Etc/GMT-N` / `UTC`），省略时不加后缀 | 应用按 `timezone_hours` 解释 `push_cron`，而 systemd 默认按服务器系统时区触发（AWS 默认 UTC），两处不一致会让早/晚报互换；让 `config.json` 成为唯一来源，不要求改服务器时区 |
+| 日志推送平台 | 新增 `push.log`，打印标题+正文到 stdout | 本机连不上飞书/Discord 时无需外部渠道即可看到推送结果；systemd 下自动进 journald；走现有平台工厂，无需改调用方 |
+| 代理拦截 HTTPS 时的 TLS | 不改代码，导出系统钥匙串为 PEM 并设 `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` | 网络拦截 HTTPS 且 python.org 版 Python 无系统 CA；`truststore` 需在 import aiohttp 前注入，侵入启动顺序，且仅本地环境需要，不值得进生产依赖 |
 | 报告 metadata 统一 | 全部从 LLM frontmatter 解析(早报/晚报/即时) | 取代之前的 `extract_title_from_content` h1 提取+硬编日期标题；个性化标题 + lead 导读 + highlights 列表统一承载 |
 
 ## 开发进度
+
+**2026-12-09**
+
+- ✅ LLM 支持 deepseek / claude 两种 provider
+  - `llm.provider` 由摆设变为必填开关，仅接受 `deepseek` / `claude`；`src/llm.py` 新增 `_PROVIDERS` 默认值表与 `_setting`，去掉原 OpenAI 默认值（`gpt-4o-mini` / `api.openai.com` / `OPENAI_API_KEY`）
+  - 新增 `llm.sso` 开关：为 true 时通过 `apiKeyCommand` 取 token，否则读环境变量；此前仅凭 `apiKeyCommand` 是否存在隐式判断，现在显式开关
+  - `tests/run_llm_test.py` 的凭证检查改走 `_resolve_api_key`；`conftest` 示例配置改为 deepseek
+  - 已有配置迁移：`provider: "openai"` 需改为 `deepseek`；本地使用 claude 的改为 `claude` 并加 `sso: true`
+- ✅ 消除"同一设置要配两处"的隐患
+  - 推送定时器时区：`scripts/_gen_units.py` 的 `cron_to_oncalendar` 按 `timezone_hours` 输出带时区后缀的 `OnCalendar`；此前 `OnCalendar` 按服务器系统时区触发而应用按 `timezone_hours` 判定早/晚报，UTC 主机上会互换。新增 `tests/pytest/test_gen_units.py`
+  - `llm.prompts.immediate_push` 的代码默认值 `.txt` → `.md`（原默认指向不存在的文件，配置省略该键会 `FileNotFoundError`）
+- ✅ AWS 部署支持从 Secrets Manager 读取 LLM key
+  - 新增 `llm.secretId`（纯文本密钥）与可选 `llm.awsRegion`；`src/llm.py` 新增 `_fetch_secret`（boto3 延迟导入、线程内执行、带锁进程内缓存），取凭证优先级 `sso` > `secretId` > 环境变量；本地模式不变，仍读 `.env`
+  - 新增依赖 `boto3`（`pyproject.toml` / `requirements.txt` / `uv.lock`；lock 用 uv 0.13.13 重新生成，`revision` 由 3 变为 5，其余仅新增 boto3、botocore、jmespath、s3transfer）
+  - `scripts/install.sh` 的 LLM 校验失败提示补充 Secrets Manager 排查方向
+  - 实例角色需 `secretsmanager:GetSecretValue`；仅迁移 LLM key，webhook / GitHub token 仍在 `.env`
+- 已知遗留：`test_main.py::TestCalculatePushTimes::test_calculate_with_offset` 与当前时刻有关——期望日期按 UTC 算、被测代码按 `timezone_hours` 算，在 UTC+8 的 00:00–08:00 之间运行会失败（改动前即存在）
+
+**2026-12-08**
+
+- ✅ 支持本地运行：`llm.apiKeyCommand`（每次调用前执行命令取 token）+ `push.log` 日志推送平台（替代不可达的飞书）
+  - `src/llm.py` 新增 `_resolve_api_key`；`src/push/log.py` 新增 `LogPlatform` 并在工厂注册
+  - 新增可选 `llm.max_tokens` 透传：部分网关未传时默认 4096，28 条评分需约 6.8k 输出 token，被截断（`finish_reason=length`）后解析失败；DeepSeek 默认上限更高所以此前未暴露
+  - `call_llm` 文本输出自动剥离整段外层 ``` 围栏（新增 `markdown_utils.strip_outer_code_fence`）：Claude 会把带 frontmatter 的输出包进 ```markdown，导致标题解析失败
+  - `requirements.txt` 补上漏掉的 `beautifulsoup4`、`requests`（与 `pyproject.toml` 对齐），无 uv 时可直接 `pip install -r`
+  - `config.json.example` 新增 `push.log`；README 补充 `apiKeyCommand`、`max_tokens`、`log.enabled` 与 TLS 证书导出说明
+- 已知遗留：`tests/pytest/test_main.py` 的 `TestMainStartup` 两个用例在 pytest 下会被 argparse 读到 pytest 自身的 argv 而失败（改动前即存在）
 
 **2026-05-22**
 

@@ -69,6 +69,7 @@ if ! uv run python -m src.main check; then
     echo ""
     echo "❌ LLM 校验失败，已中止安装"
     echo "请检查 config.json 中的 llm.baseUrl/model 以及 .env 中的 API Key"
+    echo "（若配置了 llm.secretId，则检查 Secrets Manager 中的密钥、区域及实例角色的 secretsmanager:GetSecretValue 权限）"
     exit 1
 fi
 echo ""

@@ -14,6 +14,7 @@ __all__ = [
     "dump_frontmatter",
     "parse_frontmatter",
     "normalize_str_list",
+    "strip_outer_code_fence",
 ]
 
 
@@ -39,6 +40,21 @@ def dump_frontmatter(meta: Dict) -> str:
     metadata 都是扁平的,无需处理嵌套。
     """
     return "".join(f"{k}: {yaml_value(v)}\n" for k, v in meta.items())
+
+
+_OUTER_FENCE_RE = re.compile(r"\A```[\w-]*[ \t]*\n(.*?)\n?```\Z", re.DOTALL)
+
+
+def strip_outer_code_fence(text: str) -> str:
+    """去掉把整段回复包起来的一层 ``` 围栏(部分模型会把 markdown 输出包进 ```markdown)。
+
+    仅当整段恰好被一对围栏包住、且内部没有其他围栏时才剥离,避免误伤本身含代码块的正文。
+    """
+    stripped = text.strip()
+    match = _OUTER_FENCE_RE.match(stripped)
+    if not match or "```" in match.group(1):
+        return text
+    return match.group(1).strip("\n")
 
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
