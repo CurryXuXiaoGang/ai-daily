@@ -6,6 +6,7 @@
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from src.feedback.apply import load_feedback_state
 from src.llm import compose_digest, parse_digest_with_metadata
 from src.storage import (
     extract_push_time,
@@ -35,10 +36,13 @@ async def run_rss_section(
     min_score = config["filter"]["min_score"]
     context_days = config["filter"]["context_days"]
 
+    feedback_state = load_feedback_state(config)
     to_push, context = collect_entries_for_push(
         last_push_time=last_push_time,
         context_days=context_days,
         min_score=min_score,
+        rules=feedback_state.score_rules,
+        hot_threshold=config["filter"]["hot_threshold"],
     )
 
     if not to_push:

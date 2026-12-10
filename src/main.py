@@ -18,6 +18,7 @@ from croniter import croniter
 
 from src.config import get_timezone, load_config, merge_sources
 from src.fetcher import fetch_all_feeds
+from src.feedback.apply import adjust_scores, load_feedback_state, select_hot_entries
 from src.llm import (
     check_llm_available,
     generate_immediate_push,
@@ -126,6 +127,8 @@ def collect_entries_for_push(
     context_days: int = 2,
     min_score: int = 60,
     data_dir: str = "news-data",
+    rules: Optional[List[Dict]] = None,
+    hot_threshold: int = 90,
 ) -> tuple[List[Dict], List[Dict]]:
     """
     收集推送所需的条目，返回 (待推送条目, 上下文条目)
@@ -152,6 +155,9 @@ def collect_entries_for_push(
     print(
         f"📋 收集总条目: {len(all_entries)} 条 , context_days: {context_days}, min_score:{min_score}"
     )
+
+    # 按用户反馈规则调分（读时视图，不改写磁盘上的原始分）
+    all_entries = adjust_scores(all_entries, rules, hot_threshold)
 
     # 按 min_score 过滤
     qualified_entries = [e for e in all_entries if (e.get("score") or 0) >= min_score]
@@ -195,7 +201,8 @@ async def run_fetch_job(config: Dict):
     threshold = lookback + interval
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=lookback)
 
-    sources = merge_sources(config["sources"])
+    feedback_state = load_feedback_state(config)
+    sources = merge_sources(config["sources"], feedback_state.data)
     print(f"📂 共 {len(sources)} 个订阅源")
 
     if not sources:
@@ -262,7 +269,7 @@ async def run_fetch_job(config: Dict):
 
     hot_threshold = config["filter"]["hot_threshold"]
     no_content_marker = config["filter"].get("no_content_marker", "[NO_NEW_CONTENT]")
-    hot_entries = [e for e in scored if (e.get("score") or 0) >= hot_threshold]
+    hot_entries = select_hot_entries(scored, feedback_state.score_rules, hot_threshold)
     if hot_entries:
         print(f"🔥 发现 {len(hot_entries)} 条热点消息，即时推送...")
 
