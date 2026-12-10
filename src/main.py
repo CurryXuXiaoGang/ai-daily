@@ -602,6 +602,18 @@ async def cmd_push(config: Dict) -> int:
         return 1
 
 
+async def cmd_feedback(config: Dict) -> int:
+    """常驻监听 Discord 频道里的回复，调整订阅源与评分偏好（systemd service 调用）"""
+    from src.feedback.bot import run_feedback
+
+    try:
+        await run_feedback(config)
+        return 0
+    except Exception as e:
+        print(f"❌ Feedback 服务退出: {e}")
+        return 1
+
+
 async def cmd_loop(config: Dict) -> int:
     """长跑模式（本地开发/调试用）"""
     print("🔍 检查 LLM 接口可用性...")
@@ -696,6 +708,7 @@ def _parse_args() -> argparse.Namespace:
     sub.add_parser("rss", help="单独跑一次 RSS Digest 板块（仅打印,不推送）")
     sub.add_parser("github", help="单独跑一次 GitHub Trending 板块（仅打印,不推送）")
     sub.add_parser("hackernews", help="单独跑一次 Hacker News 板块（仅打印,不推送）")
+    sub.add_parser("feedback", help="常驻监听 Discord 回复，调整订阅源与评分偏好")
     return parser.parse_args()
 
 
@@ -718,6 +731,7 @@ def main() -> int:
         "rss": cmd_rss,
         "github": cmd_github,
         "hackernews": cmd_hackernews,
+        "feedback": cmd_feedback,
     }
     return asyncio.run(handlers[args.command](config))
 

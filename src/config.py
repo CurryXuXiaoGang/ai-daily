@@ -1,6 +1,7 @@
 """配置加载和源管理"""
 import fnmatch
 import json
+import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -118,3 +119,17 @@ def merge_sources(sources_config: Dict, overlay: Optional[Dict] = None) -> List[
             result.append(s)
 
     return result
+
+
+def validate_feedback_config(config: Dict) -> str:
+    """校验 feedback 配置，返回 bot token 的环境变量名；缺项抛 ValueError。"""
+    feedback = config.get("feedback", {})
+    if not feedback.get("enabled", False):
+        raise ValueError("feedback.enabled 未开启")
+    for key in ("channel_id", "allowed_user_id"):
+        if not str(feedback.get(key) or "").strip().isdigit():
+            raise ValueError(f"feedback.{key} 必须是 Discord 数字 ID（字符串）")
+    key_name = feedback.get("apiKeyName", "DISCORD_BOT_TOKEN")
+    if not os.environ.get(key_name):
+        raise ValueError(f"环境变量 {key_name} 未设置（Discord Bot Token）")
+    return key_name
