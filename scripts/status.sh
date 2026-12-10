@@ -14,12 +14,17 @@ echo "═══ Service 状态 ═══"
 systemctl status dnews-fetch.service --no-pager --lines=0 || true
 echo "──────────────────────────────"
 systemctl status dnews-push.service --no-pager --lines=0 || true
+if systemctl cat dnews-feedback.service >/dev/null 2>&1; then
+    echo "──────────────────────────────"
+    systemctl status dnews-feedback.service --no-pager --lines=0 || true
+fi
 echo ""
 
 echo "═══ 最近 $LINES 行日志 ═══"
 journalctl --namespace=dnews \
     -u dnews-fetch.service \
     -u dnews-push.service \
+    -u dnews-feedback.service \
     -n "$LINES" \
     --no-pager
 echo ""

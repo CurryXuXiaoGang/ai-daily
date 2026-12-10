@@ -1,0 +1,19 @@
+[Unit]
+Description=Daily News - Feedback Bot (Discord)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{USER}}
+Group={{GROUP}}
+WorkingDirectory={{PROJECT_DIR}}
+EnvironmentFile={{PROJECT_DIR}}/.env
+ExecStart={{UV_BIN}} run --project {{PROJECT_DIR}} python -m src.main feedback
+Restart=always
+RestartSec=10
+LogNamespace=dnews
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

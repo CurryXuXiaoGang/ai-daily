@@ -112,6 +112,11 @@ def main() -> int:
          {"LOG_RETENTION_DAYS": log_retention}),
     ]
 
+    if config.get("feedback", {}).get("enabled", False):
+        renderings.append(
+            ("dnews-feedback.service.tmpl", "dnews-feedback.service", {})
+        )
+
     print(f"📂 输出目录: {output_dir}")
     for tpl_name, out_name, extra in renderings:
         tpl_path = template_dir / tpl_name
@@ -127,6 +132,8 @@ def main() -> int:
     for c, line in zip(push_crons, push_lines.split("\n")):
         print(f"  push '{c}' → {line}")
     print(f"  日志保留    → {log_retention} 天")
+    if config.get("feedback", {}).get("enabled", False):
+        print("  反馈机器人  → 常驻服务 dnews-feedback.service（Restart=always）")
     return 0
 
 

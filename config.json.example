@@ -60,7 +60,8 @@
             "section_github": "prompts/section_github.md",
             "section_hackernews_select": "prompts/section_hackernews_select.md",
             "section_hackernews": "prompts/section_hackernews.md",
-            "insights": "prompts/insights.md"
+            "insights": "prompts/insights.md",
+            "feedback_parse": "prompts/feedback_parse.md"
         }
     },
     "push": {
@@ -75,6 +76,14 @@
         "log": {
             "enabled": false
         }
+    },
+    "feedback": {
+        "enabled": false,
+        "apiKeyName": "DISCORD_BOT_TOKEN",
+        "channel_id": "",
+        "allowed_user_id": "",
+        "state_file": "news-data/feedback-state.json",
+        "confirm_ttl_seconds": 600
     },
     "sources": {
         "base_opml": "resources/rss.opml",

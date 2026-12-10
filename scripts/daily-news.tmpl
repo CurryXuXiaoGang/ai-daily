@@ -7,13 +7,18 @@ set -euo pipefail
 TIMERS=(dnews-fetch.timer dnews-push.timer)
 SERVICES=(dnews-fetch.service dnews-push.service)
 PROJECT_DIR="{{PROJECT_DIR}}"
+FEEDBACK_UNIT="dnews-feedback.service"
+
+feedback_installed() {
+    systemctl cat "$FEEDBACK_UNIT" >/dev/null 2>&1
+}
 
 usage() {
     cat <<EOF
 用法: daily-news <command>
 
 命令:
-  start      启动 fetch 和 push timer
+  start      启动 fetch/push timer（启用反馈机器人时一并启动）
   stop       停止两个 timer
   restart    重启两个 timer（不会立即触发 service，仅重置调度）
   status [N] 查看 timer / service 状态 + 最近 N 行日志（默认 15）
@@ -29,14 +34,17 @@ cmd="${1:-}"
 case "$cmd" in
     start)
         sudo systemctl start "${TIMERS[@]}"
+        if feedback_installed; then sudo systemctl start "$FEEDBACK_UNIT"; fi
         echo "✓ Daily News 已启动"
         ;;
     stop)
         sudo systemctl stop "${TIMERS[@]}"
+        if feedback_installed; then sudo systemctl stop "$FEEDBACK_UNIT"; fi
         echo "✓ Daily News 已停止"
         ;;
     restart)
         sudo systemctl restart "${TIMERS[@]}"
+        if feedback_installed; then sudo systemctl restart "$FEEDBACK_UNIT"; fi
         echo "✓ Daily News 已重启"
         ;;
     status)
@@ -46,14 +54,15 @@ case "$cmd" in
         echo ""
         echo "═══ Service 状态 ═══"
         systemctl status "${SERVICES[@]}" --no-pager --lines=0 || true
+        if feedback_installed; then systemctl status "$FEEDBACK_UNIT" --no-pager --lines=0 || true; fi
         echo ""
         echo "═══ 最近 $lines 行日志 ═══"
-        journalctl --namespace=dnews -u dnews-fetch -u dnews-push -n "$lines" --no-pager
+        journalctl --namespace=dnews -u dnews-fetch -u dnews-push -u dnews-feedback -n "$lines" --no-pager
         echo ""
         echo "💡 实时跟随：daily-news logs"
         ;;
     logs)
-        journalctl --namespace=dnews -u dnews-fetch -u dnews-push -f
+        journalctl --namespace=dnews -u dnews-fetch -u dnews-push -u dnews-feedback -f
         ;;
     -h|--help|help|"")
         usage
