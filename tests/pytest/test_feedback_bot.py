@@ -100,6 +100,17 @@ async def test_process_survives_handler_exception(handler):
     assert message.reply.await_args.args[0].startswith("⚠️")
 
 
+@pytest.mark.asyncio
+async def test_process_survives_quoted_text_failure(handler):
+    client = FeedbackClient(handler, 10)
+    handler.handle = AsyncMock(return_value="✅ done")
+    message = fake_message(reference=SimpleNamespace(message_id=5, resolved=None))
+    message.channel.fetch_message.side_effect = RuntimeError("network down")
+    await client._process(message)
+    handler.handle.assert_not_awaited()
+    assert message.reply.await_args.args[0].startswith("⚠️")
+
+
 class FakeChannel:
     def __init__(self, messages):
         self._messages = messages
