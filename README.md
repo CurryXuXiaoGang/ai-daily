@@ -27,6 +27,7 @@
 - 📬 **每日汇总** —— 定时早晚报，早报叠加跨板块洞察段
 - 🔌 **多平台推送** —— 飞书、Discord 开箱即用，可扩展自定义平台
 - 🛠️ **零运维部署** —— systemd timer 一键安装，开机自启、故障重启
+- 💬 **回复即反馈** —— 在 Discord 推送频道里直接回复，增删订阅源、调高/调低某类内容的评分，无需改配置文件
 
 ---
 
@@ -221,9 +222,9 @@ export SSL_CERT_FILE=$HOME/.ai-daily-ca.pem REQUESTS_CA_BUNDLE=$HOME/.ai-daily-c
 ```bash
 daily-news status [N]      # 查看 timer/service 状态 + 最近 N 行日志（默认 15）
 daily-news logs            # 实时跟随日志（Ctrl+C 退出）
-daily-news start           # 启动两个 timer
-daily-news stop            # 停止两个 timer
-daily-news restart         # 重启两个 timer（仅重置调度，不立即触发任务）
+daily-news start           # 启动 fetch/push 两个 timer（启用反馈机器人时一并启动）
+daily-news stop            # 停止两个 timer（及反馈机器人）
+daily-news restart         # 重启两个 timer（仅重置调度，不立即触发任务；反馈机器人会一并重启）
 daily-news help            # 用法说明
 ```
 
@@ -438,6 +439,38 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `feishu.enabled` | boolean | 是否启用飞书推送 |
 | `feishu.apiKeyName` | string | 飞书 Webhook 的环境变量名 |
 | `log.enabled` | boolean | 是否启用日志推送：把标题和正文打印到 stdout（systemd 下进 journald），含 LLM 异常通知，无需凭证，适合本地调试 |
+
+### feedback —— 回复反馈（可选）
+
+仅 Discord。用户在推送频道回复，机器人解析后写入 `news-data/feedback-state.json`，fetch/push 下次运行即生效。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `enabled` | boolean | 是否安装并运行常驻反馈服务 `dnews-feedback.service` |
+| `apiKeyName` | string | Discord Bot Token 的环境变量名，默认 `DISCORD_BOT_TOKEN` |
+| `channel_id` | string | 推送频道的数字 ID（Discord 开发者模式下右键频道 → 复制频道 ID） |
+| `allowed_user_id` | string | 只响应这个用户的消息（右键自己的头像 → 复制用户 ID） |
+| `state_file` | string | 状态文件路径，默认 `news-data/feedback-state.json` |
+| `confirm_ttl_seconds` | number | 歧义确认的有效期（秒），默认 600 |
+
+**一次性设置：**
+
+1. 在 Discord 开发者后台创建 Application → Bot，复制 Token 写入 `.env` 的 `DISCORD_BOT_TOKEN`，并在 Bot 页开启 **Message Content Intent**
+2. 用 OAuth2 → URL Generator（scope 选 `bot`，权限选 View Channels、Read Message History、Send Messages）生成邀请链接，把 bot 邀请进服务器；私有频道需要给 bot 的角色授权
+3. 在 `config.json` 里把 `feedback.enabled` 设为 `true` 并填好两个 ID，运行 `./scripts/install.sh`（本地开发可直接 `python -m src.main feedback`）
+4. 运行 `python tests/feedback_smoke.py` 自检权限与 Intent（只读）
+
+**怎么用**（直接在频道里回复，可以回复某条推送，也可以直接发消息）：
+
+| 你说 | 效果 |
+|------|------|
+| `我对具身智能感兴趣` | 新增加分规则（+10，封顶 `hot_threshold-1`，不会触发即时快讯） |
+| `融资八卦少给我看` | 新增减分规则 |
+| 回复某条推送：`这个源别推了` | 屏蔽该条目所属的 RSS 源（多个候选时会问你选哪个） |
+| `关注 @karpathy` / 发一个博客链接 | 新增订阅源（先真实抓取验证 RSS 可用） |
+| `列表` / `撤销` / `删除 r3` | 查看当前规则、回退最近一次变更、按编号删除 |
+
+所有变更直接生效并回执，可随时撤销；详见 `docs/superpowers/specs/2026-12-10-discord-feedback-design.md`。
 
 ### sections (早报扩展板块)
 

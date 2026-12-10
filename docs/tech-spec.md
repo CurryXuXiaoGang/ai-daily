@@ -115,6 +115,14 @@ src/                       运行时代码
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
+├── feedback/              Discord 回复反馈(常驻服务只写状态文件;fetch/push 只读)
+│   ├── state.py           状态文件读写、id 分配、历史与撤销、条数上限
+│   ├── parser.py          LLM 解析回复 → 类型化 ops + schema 校验
+│   ├── ops.py             执行 ops(加源验证 / 删源反查 / 规则 / 偏好 / 撤销)
+│   ├── sources.py         @handle/URL 解析、RSS 发现与验证、来源反查
+│   ├── handler.py         消息处理核心(过滤/待确认/回执),与 discord.py 解耦
+│   ├── bot.py             discord.py 适配层 + 启动补扫
+│   └── apply.py           供 fetch/push 使用:读时调分、偏好段落渲染
 └── push/                  推送平台抽象
     ├── base.py            PushPlatform 基类(validate_config / send)
     ├── discord.py
@@ -133,6 +141,7 @@ systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装�
 ├── dnews-fetch.timer.tmpl      fetch 定时器(OnUnitActiveSec 间隔触发)
 ├── dnews-push.service.tmpl     push service 单元模板
 ├── dnews-push.timer.tmpl       push 定时器(OnCalendar 日历触发)
+├── dnews-feedback.service.tmpl 反馈机器人常驻单元(仅 feedback.enabled 时渲染,Restart=always,无 timer)
 └── journald-dnews.conf.tmpl    journald 命名空间 dnews 的日志保留 drop-in
 
 config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;唯一可热改的运行配置
@@ -152,6 +161,17 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 
 新增持久化文件:`news-data/trending-history.json`(GH 已查阅 repo 索引,按 `filter.keep_days` 过期)
 
+### 回复反馈 (feedback)
+
+用户在推送频道里回复,系统据此增删订阅源、调整评分规则与偏好。详细设计见 `docs/superpowers/specs/2026-12-10-discord-feedback-design.md`。架构层关键约束:
+
+- **常驻服务只写状态,fetch/push 只读状态**:`dnews-feedback.service`(discord.py Gateway)把变更写入 `news-data/feedback-state.json`;oneshot 的 fetch/push 每次启动读取,二者不直接通信
+- 变更是封闭枚举的类型化 op(`add_source` / `block_source` / `add_rule` / `add_preference` / `remove` / `undo` / `list`),LLM 解析后先全量校验再执行;不让 LLM 直接编辑任何文件
+- 评分规则是**读时视图**:磁盘上的 fetch 文件只存 LLM 原始分,规则在热点判定与 `min_score` 过滤处现算;加分封顶 `filter.hot_threshold - 1`
+- 偏好段落经 `{user_preferences}` 占位符注入 5 个选择类提示词(score_batch / digest / section_github / section_hackernews_select / insights),无偏好时与改动前逐字一致
+- 订阅源增删叠加在 `config.json` 之上(`merge_sources(..., overlay)`),机器人不改写 `config.json`
+- 状态文件缺失/损坏时 fetch/push 按"无反馈"放行,不影响新闻主流程
+
 模块协作的关键约定：
 
 - **fetch 与 push 之间通过文件系统解耦**：双方不直接通信，push 只读 fetch 已写入的 JSON
@@ -162,6 +182,7 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 ## 数据边界与持久化
 
 - 所有持久化数据落在项目根目录的 `news-data/`：按日期分片的 `fetch-*.json` / `push-*.md` / `notify-*.md`
+- `news-data/feedback-state.json`:反馈状态(规则/偏好/订阅源增删/操作历史),不会被过期清理删除;原子写入(临时文件 + `os.replace`)
 - 过期文件由 fetch job 在每次执行后清理，保留窗口由 `filter.keep_days` 控制
 - 没有数据库、没有外部缓存、没有跨机器同步；状态完全可由文件系统重建
 - 敏感信息（API Key、Webhook URL）只通过环境变量注入，禁止写入 `config.json` 或代码
@@ -199,6 +220,18 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。
 
+### feedback
+
+| 字段 | 约束 |
+|------|------|
+| `enabled` | 仅控制常驻服务是否安装/运行;状态文件存在即对 fetch/push 生效 |
+| `apiKeyName` | bot token 的环境变量名,默认 `DISCORD_BOT_TOKEN`,走 `.env` |
+| `channel_id` / `allowed_user_id` | Discord 数字 ID,**字符串**;只处理该用户在该频道的消息 |
+| `state_file` | 状态文件路径,默认 `news-data/feedback-state.json` |
+| `confirm_ttl_seconds` | 歧义确认的有效期,默认 600;待确认项只存内存,服务重启即丢弃 |
+
+`enabled=true` 时启动校验 `channel_id` / `allowed_user_id` / token 环境变量齐全,缺一启动报错。bot 需要 Message Content Intent 与 View Channels / Read Message History / Send Messages 权限。
+
 ### 环境变量
 
 敏感凭证名通过 config.json 的 `*.apiKeyName` 字段指定环境变量名，由 `os.environ` 读取；约定通过 `.env` 提供，systemd 部署时 install.sh 会注入到 service 单元的 `EnvironmentFile`。
@@ -210,6 +243,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 | 文件 | 位置 | 来源 |
 |------|------|------|
 | `dnews-{fetch,push}.{service,timer}` | `/etc/systemd/system/` | `systemd/*.tmpl` 由 `_gen_units.py` 渲染 |
+| `dnews-feedback.service` | `/etc/systemd/system/` | `systemd/dnews-feedback.service.tmpl`,仅 `feedback.enabled` 时渲染并 `enable` |
 | `journald@dnews` retention drop-in | `/etc/systemd/journald@dnews.conf.d/` | `systemd/journald-dnews.conf.tmpl` |
 | `daily-news` 包装脚本 | `/usr/local/bin/` | `scripts/daily-news.tmpl` |
 | 持久化数据 | 项目目录下的 `news-data/` | 运行时生成 |
@@ -240,6 +274,8 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 | 数据全用本地文件而非数据库 | 单机单租户场景下足够；可读、可备份、可手动审阅 |
 | `fetch_lookback_minutes` 冗余窗口 | RSS 源时间戳常有延迟，仅按时间过滤会漏读；冗余抓取后按 link 去重 |
 | Push 上下文带入近 N 天历史 push 文件 | 避免汇总推送在多个时段重复推同一条目 |
+| 反馈用常驻服务而非 timer | 回复需要秒级回执,"歧义时先确认"是两轮交互,轮询延迟会被放大;服务是事件驱动,不是调度,调度仍由 timer 负责;崩溃由 `Restart=always` 自愈 |
+| 反馈状态独立成文件、不改 `config.json` | `config.json` 是手写的真实配置,机器人整文件重写会改动格式并与 fetch/push 并发读写;独立状态文件可审计、可撤销、写坏了也不损坏配置 |
 
 ## 扩展指南
 
