@@ -152,7 +152,7 @@ metadata 负责"提炼今天发生了什么"——面向 SEO / 信息分发 / �
 
 ---
 
-## 输出格式
+{user_preferences}## 输出格式
 
 - 直接输出 markdown，不带任何引导语；
 - **结构**：先输出 YAML frontmatter（Part 1 metadata），紧跟空行后输出 Part 2 洞察正文；

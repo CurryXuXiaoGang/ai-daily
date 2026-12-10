@@ -18,7 +18,12 @@ from croniter import croniter
 
 from src.config import get_timezone, load_config, merge_sources
 from src.fetcher import fetch_all_feeds
-from src.feedback.apply import adjust_scores, load_feedback_state, select_hot_entries
+from src.feedback.apply import (
+    adjust_scores,
+    load_feedback_state,
+    render_preferences,
+    select_hot_entries,
+)
 from src.llm import (
     check_llm_available,
     generate_immediate_push,
@@ -242,7 +247,11 @@ async def run_fetch_job(config: Dict):
                 entry["published"].astimezone(get_timezone(config)).isoformat()
             )
 
-    scored, score_errors = await score_batch(new_entries, config["llm"])
+    scored, score_errors = await score_batch(
+        new_entries,
+        config["llm"],
+        user_preferences=render_preferences(feedback_state),
+    )
     if score_errors:
         print(f"⚠️ [score_batch] {len(score_errors)} 个错误: {score_errors[0]}")
         await notify_llm_errors("score_batch", score_errors, config)

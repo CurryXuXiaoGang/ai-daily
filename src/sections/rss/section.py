@@ -6,7 +6,7 @@
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
-from src.feedback.apply import load_feedback_state
+from src.feedback.apply import load_feedback_state, render_preferences
 from src.llm import compose_digest, parse_digest_with_metadata
 from src.storage import (
     extract_push_time,
@@ -54,7 +54,11 @@ async def run_rss_section(
 
     try:
         raw = await compose_digest(
-            to_push, context, config["llm"], recent_push_context=recent
+            to_push,
+            context,
+            config["llm"],
+            recent_push_context=recent,
+            user_preferences=render_preferences(feedback_state),
         )
     except Exception as e:
         msg = f"compose_digest 失败: {e}"
