@@ -38,8 +38,23 @@
 | 日志推送平台 | 新增 `push.log`，打印标题+正文到 stdout | 本机连不上飞书/Discord 时无需外部渠道即可看到推送结果；systemd 下自动进 journald；走现有平台工厂，无需改调用方 |
 | 代理拦截 HTTPS 时的 TLS | 不改代码，导出系统钥匙串为 PEM 并设 `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` | 网络拦截 HTTPS 且 python.org 版 Python 无系统 CA；`truststore` 需在 import aiohttp 前注入，侵入启动顺序，且仅本地环境需要，不值得进生产依赖 |
 | 报告 metadata 统一 | 全部从 LLM frontmatter 解析(早报/晚报/即时) | 取代之前的 `extract_title_from_content` h1 提取+硬编日期标题；个性化标题 + lead 导读 + highlights 列表统一承载 |
+| 回复反馈的偏好形式 | 结构化规则(评分后加减分)+ 自然语言偏好段落(注入提示词)两者结合 | 规则可预测、可列出、可撤销;偏好段落兜底表达模糊口味 |
+| 反馈生效方式 | 默认直接生效并回执,可撤销;解析有歧义时先问 | 所有变更可逆、影响面小,两轮确认的摩擦不值得 |
+| 反馈监听方式 | Gateway 常驻(discord.py),新增 `dnews-feedback.service` | 秒级回执;崩溃由 systemd 自愈;不改变 fetch/push 的 timer 调度 |
+| 兴趣加分上限 | 封顶 `filter.hot_threshold - 1` | 90 分的含义是"官方首发里程碑",不能被个人兴趣稀释成即时快讯 |
+| 反馈状态存放 | 独立 `news-data/feedback-state.json`,机器人不改 `config.json` | 可审计、可撤销、避免并发写手写配置 |
 
 ## 开发进度
+
+**2026-12-10**
+
+- ✅ Discord 回复反馈:在推送频道回复即可增删订阅源、调整评分规则与偏好
+  - 新增 `src/feedback/`(state / parser / ops / sources / handler / bot / apply)与常驻服务 `dnews-feedback.service`;`daily-news feedback` 子命令
+  - 评分规则为读时视图(磁盘只存原始分),偏好段落注入 5 个选择类提示词,订阅源增删叠加在 `config.json` 之上
+  - fetch 产出的条目新增 `source_url`,用于"删掉这个源"按回复内容反查来源
+  - 新增依赖 `discord.py`;`config.json` 新增 `feedback` 段与 `llm.prompts.feedback_parse`;`.env` 新增 `DISCORD_BOT_TOKEN`
+  - 设计见 [`docs/superpowers/specs/2026-12-10-discord-feedback-design.md`](superpowers/specs/2026-12-10-discord-feedback-design.md),实施计划见 [`docs/superpowers/plans/2026-12-10-discord-feedback.md`](superpowers/plans/2026-12-10-discord-feedback.md)
+- 已知遗留：本次环境无 uv，`uv.lock` 未重新生成（`pyproject.toml` / `requirements.txt` 已加 `discord.py`），需要在有 uv 的机器上运行 `uv lock`
 
 **2026-12-09**
 
