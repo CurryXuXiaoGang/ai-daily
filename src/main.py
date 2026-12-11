@@ -20,7 +20,7 @@ from src.config import get_timezone, load_config, merge_sources
 from src.fetcher import fetch_all_feeds
 from src.feedback.apply import (
     adjust_scores,
-    load_feedback_state,
+    load_feedback_preferences,
     render_preferences,
     select_hot_entries,
 )
@@ -206,8 +206,8 @@ async def run_fetch_job(config: Dict):
     threshold = lookback + interval
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=lookback)
 
-    feedback_state = load_feedback_state(config)
-    sources = merge_sources(config["sources"], feedback_state.data)
+    preferences = load_feedback_preferences(config)
+    sources = merge_sources(config["sources"], preferences.data)
     print(f"📂 共 {len(sources)} 个订阅源")
 
     if not sources:
@@ -250,7 +250,7 @@ async def run_fetch_job(config: Dict):
     scored, score_errors = await score_batch(
         new_entries,
         config["llm"],
-        user_preferences=render_preferences(feedback_state),
+        user_preferences=render_preferences(preferences),
     )
     if score_errors:
         print(f"⚠️ [score_batch] {len(score_errors)} 个错误: {score_errors[0]}")
@@ -278,7 +278,7 @@ async def run_fetch_job(config: Dict):
 
     hot_threshold = config["filter"]["hot_threshold"]
     no_content_marker = config["filter"].get("no_content_marker", "[NO_NEW_CONTENT]")
-    hot_entries = select_hot_entries(scored, feedback_state.score_rules, hot_threshold)
+    hot_entries = select_hot_entries(scored, preferences.score_rules, hot_threshold)
     if hot_entries:
         print(f"🔥 发现 {len(hot_entries)} 条热点消息，即时推送...")
 
