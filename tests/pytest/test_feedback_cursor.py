@@ -45,3 +45,8 @@ def test_null_or_wrong_shape_reads_as_none(tmp_path):
     assert load_cursor(path) is None
     path.write_text("[]", encoding="utf-8")
     assert load_cursor(path) is None
+    # unexpected value types (list, dict) must also return None, not raise TypeError
+    path.write_text('{"last_msg_id": [1, 2]}', encoding="utf-8")
+    assert load_cursor(path) is None
+    path.write_text('{"last_msg_id": {}}', encoding="utf-8")
+    assert load_cursor(path) is None
