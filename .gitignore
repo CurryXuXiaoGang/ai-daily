@@ -40,3 +40,10 @@ news-data/
 
 # Git worktrees
 .worktrees/
+
+# 部署用配置草稿（内容会写入 Secrets Manager，不入库）
+config.aws.json
+env.aws.json
+
+# Lightsail 同步脚本的重启标记
+.restart-needed
