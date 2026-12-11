@@ -61,7 +61,7 @@
             "section_hackernews_select": "prompts/section_hackernews_select.md",
             "section_hackernews": "prompts/section_hackernews.md",
             "insights": "prompts/insights.md",
-            "feedback_parse": "prompts/feedback_parse.md"
+            "feedback_classify": "prompts/feedback_classify.md"
         }
     },
     "push": {
