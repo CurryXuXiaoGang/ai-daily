@@ -1,7 +1,7 @@
 # Discord 回复反馈（订阅源与评分偏好）设计
 
 日期：2026-12-10
-状态：设计已逐节确认，待用户审阅 spec 后进入实施计划
+状态：已实现（`feat/discord-feedback` 已合并）。其中**第 4 节（本地状态文件）、第 8 节（消息处理与 op 执行）、第 9 节的 `feedback` 配置项已被 [2026-12-11-issue-driven-preferences-design.md](2026-12-11-issue-driven-preferences-design.md) 取代**；第 5、6、7 节（评分规则语义、偏好注入、订阅源叠加）仍然有效。
 
 ## 1. 背景与目标
 
