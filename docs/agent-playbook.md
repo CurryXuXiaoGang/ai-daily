@@ -60,7 +60,7 @@
 
 （以上 `//` 注释仅为说明，真实文件必须是纯 JSON。）
 
-限制：规则最多 50 条、偏好最多 20 条；`keywords` 1–10 个、每个 ≤30 字；`delta` 只能是 `5/10/20/-5/-10/-20/"block"`；`text` ≤200 字；`xmlUrl` 必须是 http/https 链接。
+限制：规则最多 50 条、偏好最多 20 条；`keywords` 1–10 个、每个 ≤30 字；`delta` 只能是 `5/10/20/-5/-10/-20/"block"`；`text` ≤200 字；`xmlUrl` 必须是 http/https 链接；规则的 `source` ≤60 字、`note` ≤60 字；源的 `title` ≤200 字、`category` ≤30 字、`xmlUrl` ≤500 字；完整约束以 `scripts/validate_preferences.py` 为准。
 
 ## 请求 → 文件的映射
 

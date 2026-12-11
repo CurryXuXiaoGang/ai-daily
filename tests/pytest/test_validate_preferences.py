@@ -58,3 +58,7 @@ def test_workflow_job_is_named_for_branch_protection():
     assert "validate-preferences" in workflow["jobs"]
     steps = workflow["jobs"]["validate-preferences"]["steps"]
     assert any("validate_preferences.py" in str(s.get("run", "")) for s in steps)
+
+
+def test_workflow_has_least_privilege_permissions():
+    assert _workflow()["permissions"] == {"contents": "read"}
