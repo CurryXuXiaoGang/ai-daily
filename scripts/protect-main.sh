@@ -36,4 +36,4 @@ if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
 fi
 
 echo "$PAYLOAD" | gh api -X PUT "repos/$REPO/branches/$BRANCH/protection" --input -
-echo "✅ 已开启 $BRANCH 保护（必须走 PR，必选检查：$CHECK）"
+echo "✅ 已开启 $BRANCH 保护（必须走 PR，必选检查：${CHECK}）"

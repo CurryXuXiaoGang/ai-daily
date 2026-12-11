@@ -85,7 +85,7 @@
         "preferences_dir": "preferences",
         "cursor_file": "news-data/feedback-cursor.json",
         "intake": {
-            "function_name": "curry-issue-intake",
+            "function_name": "ai-daily-create-github-issue",
             "project": "ai-daily",
             "timeout_seconds": 15
         }
