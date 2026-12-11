@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily News - Feedback sync timer
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=10min
+AccuracySec=1s
+Unit=dnews-feedback-sync.service
+
+[Install]
+WantedBy=timers.target
