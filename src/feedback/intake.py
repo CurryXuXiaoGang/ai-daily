@@ -16,6 +16,7 @@ MAX_TEXT = 4000
 MAX_TITLE = 80
 MAX_SUMMARY = 300
 MAX_ITEMS = 10
+MAX_CONTEXT_BYTES = 8192
 
 
 @dataclass
@@ -49,6 +50,24 @@ def build_reply_context(
     return {"sources": sources, "links": links}
 
 
+def _fit_context(context: dict) -> dict:
+    """Trim context to ≤ MAX_CONTEXT_BYTES by dropping links then sources from the end."""
+    def _size(links, sources):
+        c = {"discord_message_id": context["discord_message_id"], "reply": {"sources": sources, "links": links}}
+        return len(json.dumps(c, ensure_ascii=False).encode("utf-8"))
+
+    if _size(context["reply"]["links"], context["reply"]["sources"]) <= MAX_CONTEXT_BYTES:
+        return context
+
+    links = list(context["reply"]["links"])
+    sources = list(context["reply"]["sources"])
+    while links and _size(links, sources) > MAX_CONTEXT_BYTES:
+        links.pop()
+    while sources and _size(links, sources) > MAX_CONTEXT_BYTES:
+        sources.pop()
+    return {"discord_message_id": context["discord_message_id"], "reply": {"sources": sources, "links": links}}
+
+
 def build_payload(
     *,
     project: str,
@@ -68,7 +87,7 @@ def build_payload(
         "summary": summary[:MAX_SUMMARY],
         "text": text[:MAX_TEXT],
         "created_at": created_at.isoformat(),
-        "context": {"discord_message_id": str(message_id), "reply": reply_context},
+        "context": _fit_context({"discord_message_id": str(message_id), "reply": reply_context}),
     }
 
 

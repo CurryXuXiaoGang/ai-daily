@@ -172,3 +172,76 @@ async def test_submit_rejects_non_object_response():
     with patch("src.feedback.intake.boto3", module):
         result = await submit_issue(PAYLOAD, INTAKE)
     assert not result.ok
+
+
+# ── context 8 KB cap ──────────────────────────────────────────────────────────
+
+def _ctx_bytes(context):
+    return len(json.dumps(context, ensure_ascii=False).encode("utf-8"))
+
+
+def test_build_payload_oversized_context_drops_links_first():
+    """10 large sources (fit alone) + 10 long links → links trimmed first, all sources kept."""
+    # Each source: title 200 chars + xmlUrl 500 chars → ~727 bytes per source in JSON
+    # 10 sources ≈ 7281 bytes in array; with overhead ~7346 bytes < 8192 (sources fit alone)
+    # Each link: 300-char URL → ~302 bytes; 10 links ≈ 3031 bytes; total ≈ 10375 > 8192
+    sources = [{"title": "T" * 200, "xmlUrl": "http://x.com/" + "a" * 486} for _ in range(10)]
+    links = ["http://x.com/" + "a" * 286 for _ in range(10)]
+    reply_ctx = {"sources": sources, "links": links}
+
+    payload = build_payload(
+        project="ai-daily", message_id="42", title="t", summary="s",
+        text="x", created_at=NOW, reply_context=reply_ctx,
+    )
+    ctx = payload["context"]
+
+    assert _ctx_bytes(ctx) <= 8192
+    assert len(ctx["reply"]["sources"]) == 10   # all sources survive
+    assert len(ctx["reply"]["links"]) < 10      # links were dropped first
+
+
+def test_build_payload_does_not_mutate_reply_context():
+    """build_payload must not mutate the caller's reply_context lists."""
+    sources = [{"title": "T" * 200, "xmlUrl": "http://x.com/" + "a" * 486} for _ in range(10)]
+    links = ["http://x.com/" + "a" * 286 for _ in range(10)]
+    reply_ctx = {"sources": sources, "links": links}
+
+    build_payload(
+        project="ai-daily", message_id="42", title="t", summary="s",
+        text="x", created_at=NOW, reply_context=reply_ctx,
+    )
+
+    assert len(reply_ctx["sources"]) == 10
+    assert len(reply_ctx["links"]) == 10
+
+
+def test_build_payload_small_context_unchanged():
+    """A context that fits is passed through with identical contents."""
+    reply_ctx = {"sources": [{"title": "Feed", "xmlUrl": "http://f.com/rss"}], "links": ["http://f.com/a"]}
+    payload = build_payload(
+        project="ai-daily", message_id="99", title="t", summary="s",
+        text="x", created_at=NOW, reply_context=reply_ctx,
+    )
+    assert payload["context"] == {
+        "discord_message_id": "99",
+        "reply": {"sources": [{"title": "Feed", "xmlUrl": "http://f.com/rss"}], "links": ["http://f.com/a"]},
+    }
+
+
+def test_build_payload_oversized_sources_trimmed_after_links_exhausted():
+    """When sources alone exceed the cap, all links are dropped then sources trimmed from the end."""
+    # Each source: title 400 chars + xmlUrl 500 chars → ~927 bytes per source in JSON
+    # 10 sources ≈ 9281 bytes in array; with overhead ~9346 bytes > 8192 even without links
+    sources = [{"title": "T" * 400, "xmlUrl": "http://x.com/" + "a" * 486} for _ in range(10)]
+    links = ["http://l.com/x"]
+    reply_ctx = {"sources": sources, "links": links}
+
+    payload = build_payload(
+        project="ai-daily", message_id="42", title="t", summary="s",
+        text="x", created_at=NOW, reply_context=reply_ctx,
+    )
+    ctx = payload["context"]
+
+    assert _ctx_bytes(ctx) <= 8192
+    assert ctx["reply"]["links"] == []              # all links dropped
+    assert 1 <= len(ctx["reply"]["sources"]) < 10  # sources trimmed but at least one remains
