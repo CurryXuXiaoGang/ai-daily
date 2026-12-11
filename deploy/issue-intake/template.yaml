@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: curry-issue-intake — 把请求落成私有仓库 curry-issue 里的 GitHub issue（多项目共用的通用入口）
+
+Parameters:
+  FunctionName:
+    Type: String
+    Default: curry-issue-intake
+  IssueRepo:
+    Type: String
+    Description: "owner/repo，例如 CurryXuXiaoGang/curry-issue"
+  GitHubTokenSecretArn:
+    Type: String
+    Description: "存放 GitHub token 的 Secrets Manager 密钥 ARN（token 只需要 curry-issue 的 Issues 写权限）"
+
+Resources:
+  IntakeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Ref FunctionName
+      CodeUri: .
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          ISSUE_REPO: !Ref IssueRepo
+          GITHUB_TOKEN_SECRET_ID: !Ref GitHubTokenSecretArn
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref GitHubTokenSecretArn
+
+Outputs:
+  FunctionArn:
+    Description: 调用方（Fargate 任务角色或 systemd 主机的角色）需要对该 ARN 授予 lambda:InvokeFunction
+    Value: !GetAtt IntakeFunction.Arn

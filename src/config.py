@@ -129,6 +129,9 @@ def validate_feedback_config(config: Dict) -> str:
     for key in ("channel_id", "allowed_user_id"):
         if not str(feedback.get(key) or "").strip().isdigit():
             raise ValueError(f"feedback.{key} 必须是 Discord 数字 ID（字符串）")
+    intake = feedback.get("intake") or {}
+    if not str(intake.get("function_name") or "").strip():
+        raise ValueError("feedback.intake.function_name 未配置（Lambda 函数名）")
     key_name = feedback.get("apiKeyName", "DISCORD_BOT_TOKEN")
     if not os.environ.get(key_name):
         raise ValueError(f"环境变量 {key_name} 未设置（Discord Bot Token）")

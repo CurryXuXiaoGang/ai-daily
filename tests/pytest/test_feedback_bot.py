@@ -33,7 +33,9 @@ def handler(sample_config, tmp_path):
             "enabled": True,
             "channel_id": "10",
             "allowed_user_id": "20",
-            "state_file": str(tmp_path / "state.json"),
+            "cursor_file": str(tmp_path / "cursor.json"),
+            "preferences_dir": str(tmp_path / "prefs"),
+            "intake": {"function_name": "fn", "project": "ai-daily"},
         },
     }
     return FeedbackHandler(config, data_dir=str(tmp_path))

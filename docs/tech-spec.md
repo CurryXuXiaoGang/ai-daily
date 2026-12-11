@@ -115,13 +115,14 @@ src/                       运行时代码
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
-├── feedback/              Discord 回复反馈(常驻服务只写状态文件;fetch/push 只读)
-│   ├── state.py           状态文件读写、id 分配、历史与撤销、条数上限
-│   ├── parser.py          LLM 解析回复 → 类型化 ops + schema 校验
-│   ├── ops.py             执行 ops(加源验证 / 删源反查 / 规则 / 偏好 / 撤销)
-│   ├── sources.py         @handle/URL 解析、RSS 发现与验证、来源反查
-│   ├── handler.py         消息处理核心(过滤/待确认/回执),与 discord.py 解耦
+├── feedback/              Discord 回复反馈(应用只调 Lambda 建 issue;偏好存于 preferences/,fetch/push 只读)
+│   ├── classifier.py      LLM 判断消息是请求还是闲聊,生成 issue 标题与摘要
+│   ├── intake.py          构造 payload 与回复上下文(只含可信的源与链接),同步调用 Lambda
+│   ├── handler.py         消息处理核心(过滤/分类/提交/回执),与 discord.py 解耦
+│   ├── cursor.py          Discord 消息游标(启动补扫用,原子写、只前进)
 │   ├── bot.py             discord.py 适配层 + 启动补扫
+│   ├── sources.py         来源反查(被回复推送里的链接 → 订阅源)
+│   ├── preferences.py     preferences/ 的 schema 校验与只读加载器
 │   └── apply.py           供 fetch/push 使用:读时调分、偏好段落渲染
 └── push/                  推送平台抽象
     ├── base.py            PushPlatform 基类(validate_config / send)
@@ -147,6 +148,8 @@ systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装�
 config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;唯一可热改的运行配置
 prompts/                   LLM 提示词文本;score / immediate_push / digest 各自独立文件
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
+preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
+deploy/issue-intake/       把请求落成私有仓库 curry-issue 里 issue 的 Lambda 与 CloudFormation 模板
 .env                       敏感凭证(API Key / Webhook URL),通过环境变量注入,不入库
 ```
 
@@ -163,14 +166,17 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 
 ### 回复反馈 (feedback)
 
-用户在推送频道里回复,系统据此增删订阅源、调整评分规则与偏好。详细设计见 `docs/superpowers/specs/2026-12-10-discord-feedback-design.md`。架构层关键约束:
+用户在推送频道里发消息,系统把请求变成 PR,审核合并并部署后增删订阅源、调整评分规则与偏好。详细设计见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。架构层关键约束:
 
-- **常驻服务只写状态,fetch/push 只读状态**:`dnews-feedback.service`(discord.py Gateway)把变更写入 `news-data/feedback-state.json`;oneshot 的 fetch/push 每次启动读取,二者不直接通信
-- 变更是封闭枚举的类型化 op(`add_source` / `block_source` / `add_rule` / `add_preference` / `remove` / `undo` / `list`),LLM 解析后先全量校验再执行;不让 LLM 直接编辑任何文件
+- **应用不碰 GitHub**:`dnews-feedback.service`(discord.py Gateway)过滤、用 LLM 分类后,通过 boto3 调 Lambda `issue-intake`,由它在私有仓库 `curry-issue` 建 issue;EC2 上的 worker 轮询 issue,交给 agent 修改本仓库的 `preferences/` 并开 PR
+- **偏好是仓库里的文件**:`preferences/` 每项一个 JSON 文件(rules / prefs / sources/add / sources/block),经 PR 入库、随镜像发布;`scripts/validate_preferences.py` 在 PR 上校验(`validate-preferences` 是 `main` 保护的必选检查)
+- **合并并部署后才生效**:服务器上没有可变的偏好状态;fetch/push 每次启动读取 `preferences/`,缺失或损坏按"无偏好"放行
 - 评分规则是**读时视图**:磁盘上的 fetch 文件只存 LLM 原始分,规则在热点判定与 `min_score` 过滤处现算;加分封顶 `filter.hot_threshold - 1`
 - 偏好段落经 `{user_preferences}` 占位符注入 5 个选择类提示词(score_batch / digest / section_github / section_hackernews_select / insights),无偏好时与改动前逐字一致
-- 订阅源增删叠加在 `config.json` 之上(`merge_sources(..., overlay)`),机器人不改写 `config.json`
-- 状态文件缺失/损坏时 fetch/push 按"无反馈"放行,不影响新闻主流程
+- 订阅源增删叠加在 `config.json` 之上(`merge_sources(..., overlay)`),不改写 `config.json` 与 `resources/rss.opml`;屏蔽 = 在 `sources/block/` 新增文件
+- 应用**不转发被回复推送的文章原文**(外部抓取内容是提示词注入入口),只转发解析出的订阅源和文章链接
+- Lambda 接口与项目无关(`project` / `source` / `dedupe_key`),`curry-issue` 是多项目共用的 issue 中枢,永远只放 issue
+- worker 与 agent 的约定见 `docs/agent-playbook.md`
 
 模块协作的关键约定：
 
@@ -182,7 +188,7 @@ resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/
 ## 数据边界与持久化
 
 - 所有持久化数据落在项目根目录的 `news-data/`：按日期分片的 `fetch-*.json` / `push-*.md` / `notify-*.md`
-- `news-data/feedback-state.json`:反馈状态(规则/偏好/订阅源增删/操作历史),不会被过期清理删除;原子写入(临时文件 + `os.replace`)
+- `preferences/`:用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库、随镜像发布;`news-data/feedback-cursor.json` 只存 Discord 消息游标(原子写),丢失等同首次启动
 - 过期文件由 fetch job 在每次执行后清理，保留窗口由 `filter.keep_days` 控制
 - 没有数据库、没有外部缓存、没有跨机器同步；状态完全可由文件系统重建
 - 敏感信息（API Key、Webhook URL）只通过环境变量注入，禁止写入 `config.json` 或代码
@@ -224,13 +230,16 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 | 字段 | 约束 |
 |------|------|
-| `enabled` | 仅控制常驻服务是否安装/运行;状态文件存在即对 fetch/push 生效 |
+| `enabled` | 仅控制常驻反馈服务是否安装/运行;`preferences/` 存在即对 fetch/push 生效 |
 | `apiKeyName` | bot token 的环境变量名,默认 `DISCORD_BOT_TOKEN`,走 `.env` |
 | `channel_id` / `allowed_user_id` | Discord 数字 ID,**字符串**;只处理该用户在该频道的消息 |
-| `state_file` | 状态文件路径,默认 `news-data/feedback-state.json` |
-| `confirm_ttl_seconds` | 歧义确认的有效期,默认 600;待确认项只存内存,服务重启即丢弃 |
+| `preferences_dir` | 偏好目录,默认 `preferences` |
+| `cursor_file` | Discord 消息游标文件,默认 `news-data/feedback-cursor.json`;丢失等同首次启动(不补扫) |
+| `intake.function_name` | Lambda 函数名,必填;运行反馈服务的 AWS 角色需要对它有 `lambda:InvokeFunction` |
+| `intake.project` | 写入 issue 标签 `project:<值>`,默认 `ai-daily` |
+| `intake.timeout_seconds` | 调用 Lambda 的超时,默认 15;可选 `intake.awsRegion` |
 
-`enabled=true` 时启动校验 `channel_id` / `allowed_user_id` / token 环境变量齐全,缺一启动报错。bot 需要 Message Content Intent 与 View Channels / Read Message History / Send Messages 权限。
+`enabled=true` 时启动校验 `channel_id` / `allowed_user_id` / `intake.function_name` / token 环境变量齐全,缺一启动报错。bot 需要 Message Content Intent 与 View Channels / Read Message History / Send Messages 权限。
 
 ### 环境变量
 
@@ -275,7 +284,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 | `fetch_lookback_minutes` 冗余窗口 | RSS 源时间戳常有延迟，仅按时间过滤会漏读；冗余抓取后按 link 去重 |
 | Push 上下文带入近 N 天历史 push 文件 | 避免汇总推送在多个时段重复推同一条目 |
 | 反馈用常驻服务而非 timer | 回复需要秒级回执,"歧义时先确认"是两轮交互,轮询延迟会被放大;服务是事件驱动,不是调度,调度仍由 timer 负责;崩溃由 `Restart=always` 自愈 |
-| 反馈状态独立成文件、不改 `config.json` | `config.json` 是手写的真实配置,机器人整文件重写会改动格式并与 fetch/push 并发读写;独立状态文件可审计、可撤销、写坏了也不损坏配置 |
+| 偏好存成仓库里的文件、经 PR 入库 | 服务器无持久盘且会更换;仓库是唯一真相,换服务器克隆即还原;每项一个文件使并行 PR 互不冲突;合并并部署后才生效,LLM 解析错误会被审核拦下;应用因此不需要任何 GitHub 凭据 |
 
 ## 扩展指南
 

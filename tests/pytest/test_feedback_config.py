@@ -6,7 +6,12 @@ from src.config import validate_feedback_config
 
 
 def _cfg(**overrides):
-    feedback = {"enabled": True, "channel_id": "123", "allowed_user_id": "456"}
+    feedback = {
+        "enabled": True,
+        "channel_id": "123",
+        "allowed_user_id": "456",
+        "intake": {"function_name": "curry-issue-intake"},
+    }
     feedback.update(overrides)
     return {"feedback": feedback}
 
@@ -44,3 +49,15 @@ def test_missing_token_env_is_rejected(monkeypatch):
     monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
     with pytest.raises(ValueError, match="DISCORD_BOT_TOKEN"):
         validate_feedback_config(_cfg())
+
+
+@pytest.mark.parametrize("intake", [None, {}, {"function_name": ""}, {"function_name": "  "}, {"project": "ai-daily"}])
+def test_intake_function_name_is_required(intake, monkeypatch):
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "t")
+    cfg = _cfg()
+    if intake is None:
+        del cfg["feedback"]["intake"]
+    else:
+        cfg["feedback"]["intake"] = intake
+    with pytest.raises(ValueError, match="intake.function_name"):
+        validate_feedback_config(cfg)
