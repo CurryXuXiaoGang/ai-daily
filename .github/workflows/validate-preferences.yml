@@ -1,0 +1,16 @@
+name: validate-preferences
+
+# 不加 paths 过滤：它是 main 保护的必选检查，带过滤的话不触及这些路径的 PR 会一直等待该检查而无法合并
+on:
+  pull_request:
+
+jobs:
+  validate-preferences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 校验 preferences/
+        run: python scripts/validate_preferences.py
