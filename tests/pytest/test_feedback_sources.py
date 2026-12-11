@@ -1,99 +1,9 @@
-"""订阅源辅助函数测试"""
+"""来源反查测试"""
 
 from datetime import date, timedelta
-from unittest.mock import AsyncMock, patch
 
-import pytest
-
-from src.feedback.sources import (
-    classify_input,
-    discover_feed,
-    extract_links,
-    find_sources,
-    lookup_sources_by_links,
-    parse_feed,
-    resolve_candidates,
-    to_xcancel_url,
-)
+from src.feedback.sources import extract_links, lookup_sources_by_links, resolve_candidates
 from src.storage import get_fetch_file, save_fetch_file
-
-RSS = (
-    '<?xml version="1.0"?><rss version="2.0"><channel><title>My Feed</title>'
-    "<item><title>a</title><link>http://x/1</link></item></channel></rss>"
-)
-RSS_NO_TITLE = '<?xml version="1.0"?><rss version="2.0"><channel><item><title>a</title></item></channel></rss>'
-HTML_WITH_LINK = (
-    '<html><head><title>Blog</title>'
-    '<link rel="alternate" type="application/rss+xml" href="/atom-feed.xml"></head><body></body></html>'
-)
-HTML_PLAIN = "<html><head><title>Blog</title></head><body>hi</body></html>"
-
-
-@pytest.mark.parametrize(
-    "text,expected",
-    [
-        ("@karpathy", ("handle", "karpathy")),
-        (" @karpathy ", ("handle", "karpathy")),
-        ("https://x.com/karpathy", ("handle", "karpathy")),
-        ("https://twitter.com/karpathy/status/123", ("handle", "karpathy")),
-        ("https://blog.example.com/", ("url", "https://blog.example.com/")),
-        ("http://a.com/feed.xml", ("url", "http://a.com/feed.xml")),
-    ],
-)
-def test_classify_input_ok(text, expected):
-    assert classify_input(text) == expected
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["karpathy", "", "ftp://x.com/a", "@bad handle!", "https://x.com/i/status/1", "https://x.com/"],
-)
-def test_classify_input_rejects(text):
-    with pytest.raises(ValueError):
-        classify_input(text)
-
-
-def test_to_xcancel_url():
-    assert to_xcancel_url("karpathy") == "https://xcancel.com/karpathy/rss"
-
-
-def test_parse_feed():
-    assert parse_feed(RSS) == "My Feed"
-    assert parse_feed(RSS_NO_TITLE) == ""
-    assert parse_feed(HTML_PLAIN) is None
-    assert parse_feed("") is None
-
-
-def _fake_fetch(pages):
-    return AsyncMock(side_effect=lambda url, timeout=15: pages.get(url))
-
-
-@pytest.mark.asyncio
-async def test_discover_direct_feed():
-    with patch("src.feedback.sources.fetch_feed_text", new=_fake_fetch({"https://a.com/rss": RSS})):
-        assert await discover_feed("https://a.com/rss") == ("https://a.com/rss", "My Feed")
-
-
-@pytest.mark.asyncio
-async def test_discover_via_alternate_link():
-    pages = {"https://a.com/": HTML_WITH_LINK, "https://a.com/atom-feed.xml": RSS}
-    with patch("src.feedback.sources.fetch_feed_text", new=_fake_fetch(pages)):
-        assert await discover_feed("https://a.com/") == ("https://a.com/atom-feed.xml", "My Feed")
-
-
-@pytest.mark.asyncio
-async def test_discover_via_fallback_paths():
-    pages = {"https://a.com/": HTML_PLAIN, "https://a.com/rss.xml": RSS}
-    with patch("src.feedback.sources.fetch_feed_text", new=_fake_fetch(pages)):
-        assert await discover_feed("https://a.com/") == ("https://a.com/rss.xml", "My Feed")
-
-
-@pytest.mark.asyncio
-async def test_discover_returns_none_when_nothing_found():
-    with patch("src.feedback.sources.fetch_feed_text", new=_fake_fetch({"https://a.com/": HTML_PLAIN})):
-        assert await discover_feed("https://a.com/") is None
-    with patch("src.feedback.sources.fetch_feed_text", new=_fake_fetch({})):
-        assert await discover_feed("https://a.com/") is None
 
 
 def test_extract_links_from_markdown():
@@ -152,11 +62,3 @@ def test_resolve_candidates_prefers_source_url_then_title():
     ]
     result = resolve_candidates(found, MERGED)
     assert [s["title"] for s in result] == ["Feed2", "Infoq"]
-
-
-def test_find_sources_exact_beats_partial():
-    assert [s["title"] for s in find_sources("infoq", MERGED)] == ["Infoq"]
-    assert [s["title"] for s in find_sources("infoq.com", MERGED)] == ["Infoq", "Infoq(en)"]
-    assert [s["title"] for s in find_sources("eed2.com", MERGED)] == ["Feed2"]
-    assert [s["title"] for s in find_sources("http://feed1.com/rss", MERGED)] == ["Feed1"]
-    assert find_sources("zzz", MERGED) == []

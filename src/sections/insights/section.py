@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
-from src.feedback.apply import load_feedback_state, render_preferences
+from src.feedback.apply import load_feedback_preferences, render_preferences
 
 EMPTY_MARKER = "(本次无内容)"
 
@@ -30,7 +30,7 @@ async def run_insights_section(
     md, err = await generate_trend_insights(
         sections,
         config["llm"],
-        user_preferences=render_preferences(load_feedback_state(config)),
+        user_preferences=render_preferences(load_feedback_preferences(config)),
     )
     if err:
         return "", None, f"generate_trend_insights: {err}"

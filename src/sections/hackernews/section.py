@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
-from src.feedback.apply import load_feedback_state, render_preferences
+from src.feedback.apply import load_feedback_preferences, render_preferences
 from src.sections.hackernews.frontpage_scraper import (
     fetch_frontpage,
     parse_frontpage_html,
@@ -49,7 +49,7 @@ async def run_hackernews_section(
         front,
         k=select_k,
         config=config["llm"],
-        user_preferences=render_preferences(load_feedback_state(config)),
+        user_preferences=render_preferences(load_feedback_preferences(config)),
     )
     if select_err:
         return "", f"select_ai_related_hn: {select_err}"

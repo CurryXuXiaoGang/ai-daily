@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.config import get_timezone
-from src.feedback.state import State, save_state
+from tests.pytest.feedback_helpers import rule, write_preferences
 from src.main import collect_entries_for_push
 from src.sections.rss.section import run_rss_section
 from src.storage import get_fetch_file, save_fetch_file
@@ -66,11 +66,8 @@ def test_collect_entries_without_rules_unchanged(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rss_section_passes_rules_to_collect(sample_config, tmp_path):
-    state = State()
-    state.insert("score_rules", {"keywords": ["x"], "delta": 10, "source": None, "note": ""})
-    path = str(tmp_path / "s.json")
-    save_state(state, path)
-    config = {**sample_config, "feedback": {"state_file": path}}
+    pdir = write_preferences(tmp_path / "prefs", rules=[rule(["x"], 10)])
+    config = {**sample_config, "feedback": {"preferences_dir": pdir}}
     captured = {}
 
     def fake_collect(**kwargs):

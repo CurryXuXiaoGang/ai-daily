@@ -442,7 +442,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ### feedback —— 回复反馈（可选）
 
-仅 Discord。用户在推送频道回复，机器人解析后写入 `news-data/feedback-state.json`，fetch/push 下次运行即生效。
+仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在私有仓库 `curry-issue` 建 issue；EC2 上的 worker 和 agent 按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -450,27 +450,32 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `apiKeyName` | string | Discord Bot Token 的环境变量名，默认 `DISCORD_BOT_TOKEN` |
 | `channel_id` | string | 推送频道的数字 ID（Discord 开发者模式下右键频道 → 复制频道 ID） |
 | `allowed_user_id` | string | 只响应这个用户的消息（右键自己的头像 → 复制用户 ID） |
-| `state_file` | string | 状态文件路径，默认 `news-data/feedback-state.json` |
-| `confirm_ttl_seconds` | number | 歧义确认的有效期（秒），默认 600 |
+| `preferences_dir` | string | 偏好目录，默认 `preferences` |
+| `cursor_file` | string | Discord 消息游标文件，默认 `news-data/feedback-cursor.json` |
+| `intake.function_name` | string | Lambda 函数名（必填），部署见 `deploy/issue-intake/README.md` |
+| `intake.project` | string | issue 的项目标签，默认 `ai-daily` |
+| `intake.timeout_seconds` | number | 调用 Lambda 的超时（秒），默认 15 |
 
 **一次性设置：**
 
 1. 在 Discord 开发者后台创建 Application → Bot，复制 Token 写入 `.env` 的 `DISCORD_BOT_TOKEN`，并在 Bot 页开启 **Message Content Intent**
 2. 用 OAuth2 → URL Generator（scope 选 `bot`，权限选 View Channels、Read Message History、Send Messages）生成邀请链接，把 bot 邀请进服务器；私有频道需要给 bot 的角色授权
-3. 在 `config.json` 里把 `feedback.enabled` 设为 `true` 并填好两个 ID，运行 `./scripts/install.sh`（本地开发可直接 `python -m src.main feedback`）
-4. 运行 `python tests/feedback_smoke.py` 自检权限与 Intent（只读）
+3. 按 `deploy/issue-intake/README.md` 部署 Lambda，并给运行反馈服务的 AWS 角色授予对该函数的 `lambda:InvokeFunction`
+4. 在 `config.json` 里把 `feedback.enabled` 设为 `true`，填好两个 ID 和 `intake.function_name`，运行 `./scripts/install.sh`（本地开发可直接 `python -m src.main feedback`）
+5. 运行 `python tests/feedback_smoke.py` 自检权限与 Intent（只读）
+6. 运行 `./scripts/protect-main.sh --dry-run` 查看保护规则，确认后去掉 `--dry-run` 为 `main` 开启保护（需要仓库管理员权限，由你自己运行）
 
-**怎么用**（直接在频道里回复，可以回复某条推送，也可以直接发消息）：
+**怎么用**（直接在频道里发消息，可以回复某条推送，也可以直接发）：
 
-| 你说 | 效果 |
+| 你说 | 结果 |
 |------|------|
-| `我对具身智能感兴趣` | 新增加分规则（+10，封顶 `hot_threshold-1`，不会触发即时快讯） |
-| `融资八卦少给我看` | 新增减分规则 |
-| 回复某条推送：`这个源别推了` | 屏蔽该条目所属的 RSS 源（多个候选时会问你选哪个） |
-| `关注 @karpathy` / 发一个博客链接 | 新增订阅源（先真实抓取验证 RSS 可用） |
-| `列表` / `撤销` / `删除 r3` | 查看当前规则、回退最近一次变更、按编号删除 |
+| `我对具身智能感兴趣` | 建 issue → agent 新增 `preferences/rules/` 加分规则（封顶 `hot_threshold-1`，不会触发即时快讯）→ 开 PR |
+| `融资八卦少给我看` | 同上，新增减分规则 |
+| 回复某条推送：`这个源别推了` | 应用把该推送涉及的订阅源写进 issue → agent 在 `preferences/sources/block/` 新增屏蔽文件 |
+| `关注 @karpathy` / 发一个博客链接 | agent 验证 RSS 可用后在 `preferences/sources/add/` 新增文件 |
+| `撤销刚才那个` / `删除某条规则` | agent 删除对应文件，或关闭尚未合并的 PR |
 
-所有变更直接生效并回执，可随时撤销；详见 `docs/superpowers/specs/2026-12-10-discord-feedback-design.md`。
+机器人会回复 issue 编号和链接。agent 遇到歧义时会在 issue 里评论并打 `status:needs-info`，请在 GitHub 上回复。设计详见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
 
 ### sections (早报扩展板块)
 
