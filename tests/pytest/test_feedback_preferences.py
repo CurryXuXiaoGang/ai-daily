@@ -1,0 +1,172 @@
+"""偏好 schema、扫描与加载器测试"""
+
+import json
+
+import pytest
+
+from src.feedback.preferences import (
+    MAX_PREFERENCES,
+    MAX_RULES,
+    PreferenceError,
+    Preferences,
+    load_preferences,
+    scan_preferences,
+    validate_item,
+)
+from tests.pytest.feedback_helpers import rule, write_preferences
+
+
+def test_rule_is_normalised():
+    item = validate_item(
+        "rule", {"keywords": [" 具身智能 ", "robot"], "delta": 10, "note": " 感兴趣 "}
+    )
+    assert item == {
+        "keywords": ["具身智能", "robot"],
+        "delta": 10,
+        "source": None,
+        "note": "感兴趣",
+    }
+
+
+def test_rule_block_source_and_issue_reference():
+    item = validate_item(
+        "rule",
+        {"keywords": ["a"], "delta": "block", "source": " InfoQ ", "source_issue": 12},
+    )
+    assert item["delta"] == "block"
+    assert item["source"] == "InfoQ"
+    assert item["source_issue"] == 12
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"delta": 10},
+        {"keywords": [], "delta": 10},
+        {"keywords": ["k"] * 11, "delta": 10},
+        {"keywords": ["x" * 31], "delta": 10},
+        {"keywords": [""], "delta": 10},
+        {"keywords": [1], "delta": 10},
+        {"keywords": ["a"], "delta": 7},
+        {"keywords": ["a"], "delta": True},
+        {"keywords": ["a"], "delta": "10"},
+        {"keywords": ["a"], "delta": None},
+        {"keywords": ["a"], "delta": 10, "source": "x" * 61},
+        {"keywords": ["a"], "delta": 10, "note": "x" * 61},
+        {"keywords": ["a"], "delta": 10, "extra": 1},
+        {"keywords": ["a"], "delta": 10, "source_issue": 0},
+        {"keywords": ["a"], "delta": 10, "source_issue": True},
+        ["not", "an", "object"],
+    ],
+)
+def test_invalid_rules_rejected(bad):
+    with pytest.raises(PreferenceError):
+        validate_item("rule", bad)
+
+
+def test_pref_validation():
+    assert validate_item("pref", {"text": " 偏工程落地 "}) == {"text": "偏工程落地"}
+    for bad in ({"text": ""}, {"text": "x" * 201}, {}, {"text": 1}, {"text": "a", "k": 1}):
+        with pytest.raises(PreferenceError):
+            validate_item("pref", bad)
+
+
+def test_source_add_defaults_category_and_checks_url():
+    item = validate_item(
+        "source_add", {"title": "Karpathy", "xmlUrl": "https://xcancel.com/karpathy/rss"}
+    )
+    assert item["category"] == "用户添加"
+    for bad in (
+        {"xmlUrl": "https://a.com/rss"},
+        {"title": "t", "xmlUrl": "ftp://a.com/rss"},
+        {"title": "t", "xmlUrl": "javascript:alert(1)"},
+        {"title": "t", "xmlUrl": "https://" + "a" * 500 + ".com"},
+        {"title": "t"},
+    ):
+        with pytest.raises(PreferenceError):
+            validate_item("source_add", bad)
+
+
+def test_source_block_needs_only_url():
+    item = validate_item("source_block", {"xmlUrl": "http://x.com/rss"})
+    assert item == {"title": "", "xmlUrl": "http://x.com/rss"}
+
+
+def test_missing_directory_is_empty(tmp_path):
+    prefs = load_preferences(tmp_path / "nope")
+    assert prefs == Preferences()
+    assert prefs.data == {"sources_add": [], "sources_block": []}
+
+
+def test_load_reads_every_kind_sorted_by_id(tmp_path):
+    root = write_preferences(
+        tmp_path,
+        rules=[rule(["a"], 10)],
+        prefs=[{"text": "偏好"}],
+        add=[{"title": "S", "xmlUrl": "http://s.com/rss"}],
+        block=[{"title": "B", "xmlUrl": "http://b.com/rss"}],
+    )
+    (tmp_path / "rules" / "r-aaa.json").write_text(
+        json.dumps(rule(["z"], -5)), encoding="utf-8"
+    )
+    prefs = load_preferences(root)
+    assert [r["id"] for r in prefs.score_rules] == ["r-aaa", "r-test-1"]
+    assert prefs.preferences == [{"id": "p-test-1", "text": "偏好"}]
+    assert prefs.sources_add[0]["xmlUrl"] == "http://s.com/rss"
+    assert prefs.sources_block[0]["id"] == "b-test-1"
+    assert prefs.data["sources_add"] == prefs.sources_add
+
+
+def test_invalid_files_are_skipped_with_warning(tmp_path, capsys):
+    root = write_preferences(tmp_path, rules=[rule(["ok"], 10)])
+    (tmp_path / "rules" / "r-bad.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "rules" / "r-worse.json").write_text(
+        json.dumps({"keywords": [], "delta": 10}), encoding="utf-8"
+    )
+    prefs = load_preferences(root)
+    assert [r["id"] for r in prefs.score_rules] == ["r-test-1"]
+    out = capsys.readouterr().out
+    assert "⚠️ 偏好文件问题:" in out and "r-bad.json" in out and "r-worse.json" in out
+
+
+def test_block_wins_over_add_for_same_url(tmp_path, capsys):
+    root = write_preferences(
+        tmp_path,
+        add=[{"title": "S", "xmlUrl": "http://s.com/rss"}],
+        block=[{"title": "S", "xmlUrl": "http://s.com/rss"}],
+    )
+    prefs = load_preferences(root)
+    assert prefs.sources_add == []
+    assert prefs.sources_block[0]["xmlUrl"] == "http://s.com/rss"
+    assert "同时出现" in capsys.readouterr().out
+
+
+def test_scan_reports_layout_problems(tmp_path):
+    write_preferences(tmp_path, rules=[rule(["a"], 10)])
+    (tmp_path / "README.md").write_text("ok", encoding="utf-8")
+    (tmp_path / "rules" / ".gitkeep").write_text("", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "misc").mkdir()
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "other").mkdir()
+    (tmp_path / "rules" / "BAD.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "rules" / "r-readme.md").write_text("x", encoding="utf-8")
+    (tmp_path / "rules" / "r-dir").mkdir()
+    _, errors = scan_preferences(tmp_path)
+    joined = "\n".join(errors)
+    for needle in ("notes.txt", "misc", "sources/other", "BAD.json", "r-readme.md", "r-dir"):
+        assert needle in joined
+    assert "README.md" not in joined and ".gitkeep" not in joined
+
+
+def test_scan_rejects_conflicting_urls_and_over_limit(tmp_path):
+    write_preferences(
+        tmp_path,
+        rules=[rule(["a"], 5)] * (MAX_RULES + 1),
+        prefs=[{"text": "p"}] * (MAX_PREFERENCES + 1),
+        add=[{"title": "S", "xmlUrl": "http://s.com/rss"}],
+        block=[{"xmlUrl": "http://s.com/rss"}],
+    )
+    _, errors = scan_preferences(tmp_path)
+    joined = "\n".join(errors)
+    assert "规则数量" in joined and "偏好数量" in joined and "同时出现" in joined
