@@ -39,12 +39,27 @@
 | 代理拦截 HTTPS 时的 TLS | 不改代码，导出系统钥匙串为 PEM 并设 `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` | 网络拦截 HTTPS 且 python.org 版 Python 无系统 CA；`truststore` 需在 import aiohttp 前注入，侵入启动顺序，且仅本地环境需要，不值得进生产依赖 |
 | 报告 metadata 统一 | 全部从 LLM frontmatter 解析(早报/晚报/即时) | 取代之前的 `extract_title_from_content` h1 提取+硬编日期标题；个性化标题 + lead 导读 + highlights 列表统一承载 |
 | 回复反馈的偏好形式 | 结构化规则(评分后加减分)+ 自然语言偏好段落(注入提示词)两者结合 | 规则可预测、可列出、可撤销;偏好段落兜底表达模糊口味 |
-| 反馈生效方式 | 默认直接生效并回执,可撤销;解析有歧义时先问 | 所有变更可逆、影响面小,两轮确认的摩擦不值得 |
+| 反馈生效方式 | 合并并部署后才生效;每次变更一个 PR | 仓库是唯一真相、换服务器克隆即还原;LLM 解析错误会被审核拦下。取代 2026-12-10 的"直接生效" |
 | 反馈监听方式 | Gateway 常驻(discord.py),新增 `dnews-feedback.service` | 秒级回执;崩溃由 systemd 自愈;不改变 fetch/push 的 timer 调度 |
 | 兴趣加分上限 | 封顶 `filter.hot_threshold - 1` | 90 分的含义是"官方首发里程碑",不能被个人兴趣稀释成即时快讯 |
-| 反馈状态存放 | 独立 `news-data/feedback-state.json`,机器人不改 `config.json` | 可审计、可撤销、避免并发写手写配置 |
+| 反馈状态存放(已被取代) | 上一版为独立 `news-data/feedback-state.json` | 2026-12-11 起改为仓库内 `preferences/` 文件,见下面几行 |
+| 偏好入库方式 | 偏好存成仓库里的 `preferences/`(每项一个 JSON),agent 通过 PR 修改;PR 上跑校验 | 服务器无持久盘且会更换;每项一个文件使并行 PR 互不冲突 |
+| 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → EC2 worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 EC2;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
+| 仓库可见性与 main 保护 | ai-daily 保持公开并为 `main` 开启保护(必须走 PR,必选检查 `validate-preferences`);规则/偏好/源文件公开可见 | 公开仓库可免费开保护;原始请求保留在私有仓库 |
+| 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info` | 应用不再持有任何待确认的本地状态 |
 
 ## 开发进度
+
+**2026-12-11**
+
+- ✅ 反馈改为 issue 驱动的偏好入库(取代 2026-12-10 的本地状态写入路径)
+  - 应用:过滤 → LLM 分类(request/chat)→ 调 Lambda;不碰 GitHub;回执带 issue 链接
+  - Lambda `issue-intake`(`deploy/issue-intake/`,标准库 + CloudFormation 模板)在私有仓库 `curry-issue` 建 issue,按 `dedupe_key` 去重,接口与项目无关
+  - 偏好改为仓库里的 `preferences/` 文件(rules / prefs / sources),`scripts/validate_preferences.py` 与 `.github/workflows/validate-preferences.yml` 负责校验;fetch/push 与各板块改读该目录
+  - 退役 `state.py` / `ops.py` / `parser.py` 与 `feedback_parse` 提示词;新增 `classifier.py` / `intake.py` / `cursor.py` / `preferences.py`
+  - 新增 `docs/agent-playbook.md`(worker/agent 约定)与 `scripts/protect-main.sh`(由用户运行以开启 `main` 保护)
+  - 设计见 [`docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`](superpowers/specs/2026-12-11-issue-driven-preferences-design.md),计划见 [`docs/superpowers/plans/2026-12-11-issue-driven-preferences.md`](superpowers/plans/2026-12-11-issue-driven-preferences.md)
+- 待办(不在本次范围):Docker 化与 Fargate 调度、GitHub Actions 部署到 ECS、Lambda 部署脚本、CloudWatch 自动建 issue、EC2 worker 实现、pytest CI
 
 **2026-12-10**
 
