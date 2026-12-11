@@ -82,8 +82,13 @@
         "apiKeyName": "DISCORD_BOT_TOKEN",
         "channel_id": "",
         "allowed_user_id": "",
-        "state_file": "news-data/feedback-state.json",
-        "confirm_ttl_seconds": 600
+        "preferences_dir": "preferences",
+        "cursor_file": "news-data/feedback-cursor.json",
+        "intake": {
+            "function_name": "curry-issue-intake",
+            "project": "ai-daily",
+            "timeout_seconds": 15
+        }
     },
     "sources": {
         "base_opml": "resources/rss.opml",
