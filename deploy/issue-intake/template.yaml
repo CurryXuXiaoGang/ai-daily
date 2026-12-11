@@ -1,11 +1,11 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: curry-issue-intake — 把请求落成私有仓库 curry-issue 里的 GitHub issue（多项目共用的通用入口）
+Description: ai-daily-create-github-issue — 把请求落成私有仓库 curry-issue 里的 GitHub issue（多项目共用的通用入口）
 
 Parameters:
   FunctionName:
     Type: String
-    Default: curry-issue-intake
+    Default: ai-daily-create-github-issue
   IssueRepo:
     Type: String
     Description: "owner/repo，例如 CurryXuXiaoGang/curry-issue"

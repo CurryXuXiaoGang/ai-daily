@@ -85,6 +85,7 @@
 
 **屏蔽订阅源** → `preferences/sources/block/`（**不要修改 `resources/rss.opml`**）：
 - 用户回复了某条推送：用 `context.reply.sources` 的 `xmlUrl`。只有一个源就直接屏蔽；有多个候选且无法判断 → `status:needs-info`，列出编号和候选。
+- 用户回复了推送，但 `context.reply.sources` 为空而 `links` 不为空：回复的多半是 GitHub / Hacker News 等非 RSS 板块的推送，没有可屏蔽的订阅源。**不要猜**，加 `status:needs-info`，评论说明"这条推送不属于任何 RSS 订阅源"，请用户给出要屏蔽的源名称或 RSS 地址。
 - 用户给了名字或地址：在 `resources/rss.opml`、`preferences/sources/add/` 和 `config.json.example` 的示例里找对应的 `xmlUrl`；找不到或有歧义 → `status:needs-info`。
 - 如果要屏蔽的源是之前通过 `sources/add/` 新增的，**删除那个 add 文件**，而不是再新增 block 文件。
 

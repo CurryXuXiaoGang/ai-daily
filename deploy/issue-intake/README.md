@@ -42,4 +42,4 @@ aws cloudformation deploy \
       GitHubTokenSecretArn=<密钥 ARN>
 ```
 
-`config.json` 的 `feedback.intake.function_name` 填函数名（默认 `curry-issue-intake`）。
+`config.json` 的 `feedback.intake.function_name` 填函数名（默认 `ai-daily-create-github-issue`）。

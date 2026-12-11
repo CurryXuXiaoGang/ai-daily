@@ -46,7 +46,7 @@
 | 偏好入库方式 | 偏好存成仓库里的 `preferences/`(每项一个 JSON),agent 通过 PR 修改;PR 上跑校验 | 服务器无持久盘且会更换;每项一个文件使并行 PR 互不冲突 |
 | 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → EC2 worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 EC2;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
 | 仓库可见性与 main 保护 | ai-daily 保持公开并为 `main` 开启保护(必须走 PR,必选检查 `validate-preferences`);规则/偏好/源文件公开可见 | 公开仓库可免费开保护;原始请求保留在私有仓库 |
-| 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info` | 应用不再持有任何待确认的本地状态 |
+| 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info`。回复的是 GitHub / HN 等非 RSS 板块推送并说"这个源别推了"时,issue 里 `sources` 为空,应用照常建 issue,由 agent 追问具体源名称或 RSS 地址 | 应用不再持有任何待确认的本地状态;来源反查只覆盖 RSS 条目,不在应用侧为非 RSS 板块加特例 |
 
 ## 开发进度
 
@@ -59,6 +59,11 @@
   - 退役 `state.py` / `ops.py` / `parser.py` 与 `feedback_parse` 提示词;新增 `classifier.py` / `intake.py` / `cursor.py` / `preferences.py`
   - 新增 `docs/agent-playbook.md`(worker/agent 约定)与 `scripts/protect-main.sh`(由用户运行以开启 `main` 保护)
   - 设计见 [`docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`](superpowers/specs/2026-12-11-issue-driven-preferences-design.md),计划见 [`docs/superpowers/plans/2026-12-11-issue-driven-preferences.md`](superpowers/plans/2026-12-11-issue-driven-preferences.md)
+- ✅ Lambda 已部署(函数名 `ai-daily-create-github-issue`,CloudFormation 栈名 `curry-issue-intake`),并用真实 Discord 完成端到端验收:建 issue、`dedupe_key` 去重、机器人回执、闲聊不触发、回复 RSS 推送时 issue 带出所属订阅源且不含文章原文
+  - 部署注意:`aws cloudformation deploy` 对未传的参数沿用栈内旧值,已有栈改函数名必须显式传 `FunctionName=...`
+  - 其余验收:`preferences/` 读时调分(合法规则生效、封顶/下限、`block`、非法文件只警告,磁盘上仍是原始分;用已有 fetch 数据与 fetch 实际调用的函数验证,没有跑真实 fetch,以免触发 LLM 与 Discord 推送)、`validate-preferences` 检查(合法文件通过、非法文件失败)均已通过;`main` 保护此前已开启(必须走 PR、必选检查 `validate-preferences`、禁止强推与删除)
+  - 修复 `scripts/protect-main.sh` 末行 `$CHECK）` 在 macOS bash 3.2 + UTF-8 下被当成变量名的一部分,`set -u` 报错、退出码非 0(保护本身已应用成功),并补回归测试
+  - 未完成:EC2 worker 尚未实现,issue 暂时只会停在 `curry-issue`,无法验证"worker/agent 按手册开 PR"
 - 待办(不在本次范围):Docker 化与 Fargate 调度、GitHub Actions 部署到 ECS、Lambda 部署脚本、CloudWatch 自动建 issue、EC2 worker 实现、pytest CI
 
 **2026-12-10**

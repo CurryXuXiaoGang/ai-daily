@@ -152,7 +152,7 @@ worker 本身在用户的 harness 项目中，本仓库只定义约定。
     "allowed_user_id": "",
     "preferences_dir": "preferences",
     "cursor_file": "news-data/feedback-cursor.json",
-    "intake": {"function_name": "curry-issue-intake", "project": "ai-daily", "timeout_seconds": 15}
+    "intake": {"function_name": "ai-daily-create-github-issue", "project": "ai-daily", "timeout_seconds": 15}
 }
 ```
 
