@@ -1,12 +1,21 @@
-"""供 fetch/push 使用：读时调分、偏好段落渲染、状态加载。"""
+"""供 fetch/push 使用：读时调分、偏好段落渲染、偏好加载。"""
 
 from typing import Dict, List
 
-from src.feedback.state import State, load_state_safe, state_path
+from src.feedback.preferences import (
+    DEFAULT_PREFERENCES_DIR,
+    Preferences,
+    load_preferences,
+)
 
 
-def load_feedback_state(config: Dict) -> State:
-    return load_state_safe(state_path(config))
+def load_feedback_preferences(config: Dict) -> Preferences:
+    root = config.get("feedback", {}).get("preferences_dir", DEFAULT_PREFERENCES_DIR)
+    try:
+        return load_preferences(root)
+    except Exception as e:
+        print(f"⚠️ 偏好加载失败，按无偏好处理: {e}")
+        return Preferences()
 
 
 def _haystack(entry: Dict) -> str:
@@ -65,8 +74,8 @@ def select_hot_entries(
     return [e for e in adjusted if (e.get("score") or 0) >= hot_threshold]
 
 
-def render_preferences(state: State) -> str:
-    texts = [p.get("text", "").strip() for p in state.preferences]
+def render_preferences(preferences: Preferences) -> str:
+    texts = [p.get("text", "").strip() for p in preferences.preferences]
     texts = [t for t in texts if t]
     if not texts:
         return ""

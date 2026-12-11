@@ -1,12 +1,15 @@
 """读时调分与偏好渲染测试"""
 
+from unittest.mock import patch
+
 from src.feedback.apply import (
     adjust_scores,
-    load_feedback_state,
+    load_feedback_preferences,
     render_preferences,
     select_hot_entries,
 )
-from src.feedback.state import State, save_state
+from src.feedback.preferences import Preferences
+from tests.pytest.feedback_helpers import write_preferences
 
 
 def entry(score=70, title="t", tags=None, summary="", source="Src", content=""):
@@ -109,27 +112,32 @@ def test_select_hot_entries_respects_cap_and_penalty():
 
 
 def test_render_preferences_empty_and_filled():
-    assert render_preferences(State()) == ""
-    state = State()
-    state.insert("preferences", {"text": "偏工程落地"})
-    state.insert("preferences", {"text": "  "})
-    text = render_preferences(state)
+    assert render_preferences(Preferences()) == ""
+    prefs = Preferences(
+        preferences=[{"id": "p-1", "text": "偏工程落地"}, {"id": "p-2", "text": "  "}]
+    )
+    text = render_preferences(prefs)
     assert text.startswith("## 用户偏好")
     assert "- 偏工程落地" in text
     assert text.count("\n- ") == 1
     assert text.endswith("\n\n")
 
 
-def test_load_feedback_state_reads_configured_file(tmp_path):
-    state = State()
-    state.insert("score_rules", {"keywords": ["x"], "delta": 10, "source": None, "note": ""})
-    path = str(tmp_path / "s.json")
-    save_state(state, path)
-    loaded = load_feedback_state({"feedback": {"state_file": path}})
+def test_load_feedback_preferences_reads_configured_dir(tmp_path):
+    pdir = write_preferences(
+        tmp_path / "prefs",
+        rules=[{"keywords": ["x"], "delta": 10, "source": None, "note": ""}],
+    )
+    loaded = load_feedback_preferences({"feedback": {"preferences_dir": pdir}})
     assert loaded.score_rules[0]["keywords"] == ["x"]
 
 
-def test_load_feedback_state_corrupt_file_is_empty(tmp_path):
-    path = tmp_path / "s.json"
-    path.write_text("garbage", encoding="utf-8")
-    assert load_feedback_state({"feedback": {"state_file": str(path)}}).score_rules == []
+def test_load_feedback_preferences_missing_dir_is_empty(tmp_path):
+    config = {"feedback": {"preferences_dir": str(tmp_path / "nope")}}
+    assert load_feedback_preferences(config) == Preferences()
+
+
+def test_load_feedback_preferences_unexpected_error_is_empty(capsys):
+    with patch("src.feedback.apply.load_preferences", side_effect=RuntimeError("boom")):
+        assert load_feedback_preferences({}) == Preferences()
+    assert "按无偏好处理" in capsys.readouterr().out

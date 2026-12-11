@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, Optional, Tuple
 
 from src.config import get_timezone
-from src.feedback.apply import load_feedback_state, render_preferences
+from src.feedback.apply import load_feedback_preferences, render_preferences
 from src.sections.github.repo_enricher import enrich_repos
 from src.sections.github.trending_scraper import (
     fetch_trending_page,
@@ -101,7 +101,7 @@ async def run_github_section(
     md, err = await summarize_github_trending(
         enriched,
         config["llm"],
-        user_preferences=render_preferences(load_feedback_state(config)),
+        user_preferences=render_preferences(load_feedback_preferences(config)),
     )
     if err:
         return "", f"summarize_github_trending: {err}"
