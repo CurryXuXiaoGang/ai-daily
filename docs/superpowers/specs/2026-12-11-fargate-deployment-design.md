@@ -52,7 +52,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 3. 执行任务命令（`fetch` 或 `push`）。
 4. `python -m src.state_sync push`：只上传变化的文件，不删除；无论任务成败都执行，并保留任务的退出码。
 
-**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用现有 `llm.secretId`，应用内用任务角色读取，不改代码。
+**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_DEFAULT_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用现有 `llm.secretId`，应用内用任务角色读取，不改代码。
 
 **调度**（EventBridge Scheduler）：
 
@@ -69,7 +69,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 - 任务角色：对 S3 桶 `news-data/*` 读写 + 读取 LLM 密钥。
 - Scheduler 角色：`ecs:RunTask` + `iam:PassRole`（仅限上面两个角色）。
 
-**网络**：集群与任务安全组通过 `mysecretary-base-ClusterName`、`mysecretary-base-TaskSecurityGroupId` 导出引用；两个子网 ID 作为栈参数传入。
+**网络**：集群名、任务安全组 ID、两个子网 ID 都作为栈参数传入，值存在仓库的 GitHub Actions 变量里（不用 `ImportValue`，避免给 mysecretary 的栈增加依赖，也不把环境 ID 写进仓库）。
 
 **日志**：新建日志组 `/ecs/ai-daily`，保留期 30 天。
 
@@ -125,11 +125,15 @@ feedback/     cursor.json                              不过期
 3. 读取 `ai-daily/config`，用 `_gen_schedule.py` 生成调度参数。
 4. `aws cloudformation deploy`（传入镜像标签与调度参数）。
 
-部署角色权限仅限：推送 `ai-daily` 仓库、部署 `ai-daily-app` 栈、读取 `ai-daily/config`、`PassRole` 给栈内的角色。
+部署角色权限仅限：推送 `ai-daily` 仓库、部署 `ai-daily-app` 栈、读取 `ai-daily/config`、`PassRole` 给 CloudFormation 服务角色 `ai-daily-cfn-service`。栈内资源（角色、IAM 用户、调度等）由该服务角色创建，部署角色本身不含 IAM 管理权限。
+
+**一次性栈 `ai-daily-ci`**（管理员手动部署）：ECR 仓库 `ai-daily`、部署角色 `ai-daily-github-deploy`、CloudFormation 服务角色 `ai-daily-cfn-service`。ECR 仓库放在这里而不是 `ai-daily-app`，这样首次构建时仓库已存在。
+
+**GitHub Actions 变量**（一次性设置）：`AWS_REGION`、`AWS_DEPLOY_ROLE_ARN`、`CFN_SERVICE_ROLE_ARN`、`CLUSTER_NAME`、`TASK_SG_ID`、`SUBNET_IDS`。
 
 **`docker-build.yml`**（PR 上，仅在 Dockerfile、依赖或 `src/` 变化时触发）：只构建、不推送。
 
-**首次部署顺序**：栈带参数 `SchedulesEnabled`。① 以 `false` 部署；② 推送第一个镜像；③ 手动 `run-task` 验证；④ 改为 `true` 打开调度。
+**首次部署顺序**：栈带参数 `SchedulesEnabled`（默认 `false`）。① 管理员部署 `ai-daily-ci`；② 创建三个密钥、设置 GitHub 变量；③ 合并后 CI 构建镜像并创建 `ai-daily-app`（调度关闭）；④ 手动 `run-task` 验证；⑤ 用 `workflow_dispatch` 传 `schedules_enabled=true` 打开调度。之后每次合并沿用栈里当前的开关值。
 
 ## 8. 费用估算（新加坡，ARM，价格取自 AWS Pricing API）
 
@@ -162,7 +166,7 @@ feedback/     cursor.json                              不过期
 - `docs/tech-spec.md`：新增 Fargate 与 Lightsail 部署形态；把"EC2 上的 worker"改称 Lightsail 实例 `curry`。
 - `docs/plan.md`：记录以上决策与进度。
 - `README.md`：部署说明。
-- 新增环境变量 `STATE_BUCKET`（及 `AWS_REGION`），写入 `README.md` 与 `docs/tech-spec.md`。
+- 新增环境变量 `STATE_BUCKET`（及 `AWS_DEFAULT_REGION`），写入 `README.md` 与 `docs/tech-spec.md`。
 
 ## 11. 已知限制与后续
 
