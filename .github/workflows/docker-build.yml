@@ -1,0 +1,31 @@
+name: docker-build
+
+# PR 上只构建并冒烟，不推送；不是 main 保护的必选检查（它带路径过滤）。
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - "docker/**"
+      - requirements.txt
+      - "src/**"
+      - "prompts/**"
+      - "resources/**"
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 构建镜像
+        run: docker build -t ai-daily:pr .
+
+      - name: 冒烟：依赖齐全、入口可导入
+        run: |
+          docker run --rm --entrypoint python ai-daily:pr -c "import src.main, src.state_sync"
+          docker run --rm --entrypoint python ai-daily:pr -m src.state_sync pull

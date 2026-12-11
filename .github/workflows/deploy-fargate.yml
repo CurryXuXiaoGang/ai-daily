@@ -1,0 +1,94 @@
+name: deploy-fargate
+
+# 合并到 main 后构建镜像并部署应用栈。
+# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、三个密钥、GitHub 变量）。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "tests/**"
+      - "**/*.md"
+  workflow_dispatch:
+    inputs:
+      schedules_enabled:
+        description: "调度开关（keep = 沿用栈里当前的值）"
+        type: choice
+        options: [keep, "true", "false"]
+        default: keep
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-fargate
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 构建并推送镜像
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/ai-daily:$GITHUB_SHA"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 按 config.json 渲染调度
+        run: |
+          aws secretsmanager get-secret-value --secret-id ai-daily/config \
+            --query SecretString --output text > "$RUNNER_TEMP/config.json"
+          python scripts/_gen_schedule.py \
+            --config "$RUNNER_TEMP/config.json" \
+            --template deploy/fargate/template.yaml \
+            --output "$RUNNER_TEMP/template.yaml"
+          rm -f "$RUNNER_TEMP/config.json"
+
+      - name: 部署应用栈
+        env:
+          CFN_SERVICE_ROLE_ARN: ${{ vars.CFN_SERVICE_ROLE_ARN }}
+          CLUSTER_NAME: ${{ vars.CLUSTER_NAME }}
+          TASK_SG_ID: ${{ vars.TASK_SG_ID }}
+          SUBNET_IDS: ${{ vars.SUBNET_IDS }}
+          SCHEDULES_INPUT: ${{ inputs.schedules_enabled }}
+        run: |
+          secret_arn() {
+            aws secretsmanager describe-secret --secret-id "$1" --query ARN --output text
+          }
+          OVERRIDES=(
+            "ImageTag=$GITHUB_SHA"
+            "ClusterName=$CLUSTER_NAME"
+            "TaskSecurityGroupId=$TASK_SG_ID"
+            "SubnetIds=$SUBNET_IDS"
+            "ConfigSecretArn=$(secret_arn ai-daily/config)"
+            "EnvSecretArn=$(secret_arn ai-daily/env)"
+            "LlmSecretArn=$(secret_arn ai-daily/llm-key)"
+          )
+          if [[ -n "$SCHEDULES_INPUT" && "$SCHEDULES_INPUT" != "keep" ]]; then
+            OVERRIDES+=("SchedulesEnabled=$SCHEDULES_INPUT")
+          fi
+          aws cloudformation deploy \
+            --stack-name ai-daily-app \
+            --template-file "$RUNNER_TEMP/template.yaml" \
+            --role-arn "$CFN_SERVICE_ROLE_ARN" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${OVERRIDES[@]}"
