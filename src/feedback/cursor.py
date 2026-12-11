@@ -16,7 +16,7 @@ def load_cursor(path) -> Optional[int]:
     try:
         raw = json.loads(file.read_text(encoding="utf-8")).get("last_msg_id")
         return int(raw) if raw is not None else None
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         print(f"⚠️ 游标文件不可用，按首次启动处理: {path}")
         return None
 
