@@ -1,0 +1,116 @@
+name: deploy-fargate
+
+# 合并到 main 后构建镜像并部署应用栈。
+# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、上传 config.json 到 S3、GitHub 变量）。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "tests/**"
+      - "**/*.md"
+  workflow_dispatch:
+    inputs:
+      schedules_enabled:
+        description: "调度开关（keep = 沿用栈里当前的值）"
+        type: choice
+        options: [keep, "true", "false"]
+        default: keep
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-fargate
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 构建并推送镜像
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/ai-daily:$GITHUB_SHA"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 按 config.json 渲染调度
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          BUCKET="ai-daily-${ACCOUNT}-${AWS_REGION}"
+          aws s3 cp "s3://$BUCKET/config/config.json" "$RUNNER_TEMP/config.json"
+          export STATE_BUCKET_NAME="$BUCKET"
+          python3 -c "
+          import json, sys, os, re
+          d = json.load(open(sys.argv[1]))
+          v = d.get('llm', {}).get('secretId', '')
+          if not v:
+              sys.stderr.write('config.json 里缺少 llm.secretId\n')
+              sys.exit(1)
+          valid = re.compile(r'^[A-Za-z0-9/_+=.@-]+$')
+          if not valid.match(v):
+              sys.stderr.write('llm.secretId 含非法字符\n')
+              sys.exit(1)
+          bucket = os.environ['STATE_BUCKET_NAME']
+          if not valid.match(bucket):
+              sys.stderr.write('STATE_BUCKET_NAME 含非法字符\n')
+              sys.exit(1)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('LLM_SECRET_ID=' + v + '\n')
+              f.write('STATE_BUCKET_NAME=' + bucket + '\n')
+          " "$RUNNER_TEMP/config.json"
+          python scripts/_gen_schedule.py \
+            --config "$RUNNER_TEMP/config.json" \
+            --template deploy/fargate/template.yaml \
+            --output "$RUNNER_TEMP/template.yaml"
+          rm -f "$RUNNER_TEMP/config.json"
+
+      - name: 部署应用栈
+        env:
+          CFN_SERVICE_ROLE_ARN: ${{ vars.CFN_SERVICE_ROLE_ARN }}
+          CLUSTER_NAME: ${{ vars.CLUSTER_NAME }}
+          TASK_SG_ID: ${{ vars.TASK_SG_ID }}
+          SUBNET_IDS: ${{ vars.SUBNET_IDS }}
+          SCHEDULES_INPUT: ${{ inputs.schedules_enabled }}
+        run: |
+          secret_arn() {
+            aws secretsmanager describe-secret --secret-id "$1" --query ARN --output text
+          }
+          OVERRIDES=(
+            "ImageTag=$GITHUB_SHA"
+            "ClusterName=$CLUSTER_NAME"
+            "TaskSecurityGroupId=$TASK_SG_ID"
+            "SubnetIds=$SUBNET_IDS"
+            "StateBucketName=$STATE_BUCKET_NAME"
+            "CommonSecretArn=$(secret_arn "$LLM_SECRET_ID")"
+          )
+          if [[ -n "$SCHEDULES_INPUT" && "$SCHEDULES_INPUT" != "keep" ]]; then
+            OVERRIDES+=("SchedulesEnabled=$SCHEDULES_INPUT")
+          fi
+          aws cloudformation deploy \
+            --stack-name ai-daily-app \
+            --template-file "$RUNNER_TEMP/template.yaml" \
+            --role-arn "$CFN_SERVICE_ROLE_ARN" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${OVERRIDES[@]}"

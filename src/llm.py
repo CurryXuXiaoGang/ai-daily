@@ -61,13 +61,22 @@ def _setting(config: Dict, key: str) -> Optional[str]:
     return config.get(key) or _PROVIDERS[provider].get(key)
 
 
-_secret_cache: Dict[Tuple[str, Optional[str]], str] = {}
+_secret_cache: Dict[Tuple[str, Optional[str], Optional[str]], str] = {}
 _secret_lock = threading.Lock()
 
 
-def _fetch_secret(secret_id: str, region: Optional[str]) -> str:
-    """同步取 Secrets Manager 纯文本密钥并在进程内缓存;加锁保证并发首次调用也只请求一次"""
-    cache_key = (secret_id, region)
+def _fetch_secret(
+    secret_id: str, region: Optional[str], json_key: Optional[str] = None
+) -> str:
+    """同步取 Secrets Manager 密钥并在进程内缓存;加锁保证并发首次调用也只请求一次
+
+    json_key=None: 纯文本密钥，直接返回 strip() 后的值。
+    json_key 不为 None: 把 SecretString 当 JSON 对象解析，取 json_key 对应的值
+    （值必须是非空字符串）。
+    出错时抛 RuntimeError，信息里带密钥名和键名，绝不带密钥值。
+    四种 JSON 解析错误信息不同：不是合法 JSON；不是 JSON 对象；没有这个键；该键的值不是非空字符串。
+    """
+    cache_key = (secret_id, region, json_key)
     with _secret_lock:
         if cache_key not in _secret_cache:
             try:
@@ -83,7 +92,29 @@ def _fetch_secret(secret_id: str, region: Optional[str]) -> str:
                 raise RuntimeError(
                     f"Secrets Manager 中 {secret_id} 没有纯文本内容(仅支持纯文本密钥)"
                 )
-            _secret_cache[cache_key] = value.strip()
+            if json_key is None:
+                _secret_cache[cache_key] = value.strip()
+            else:
+                try:
+                    parsed = json.loads(value)
+                except json.JSONDecodeError:
+                    raise RuntimeError(
+                        f"Secrets Manager 中 {secret_id} 的内容不是合法 JSON"
+                    )
+                if not isinstance(parsed, dict):
+                    raise RuntimeError(
+                        f"Secrets Manager 中 {secret_id} 的 JSON 内容不是对象"
+                    )
+                if json_key not in parsed:
+                    raise RuntimeError(
+                        f"Secrets Manager 中 {secret_id} 的 JSON 对象没有键 {json_key!r}"
+                    )
+                key_val = parsed[json_key]
+                if not isinstance(key_val, str) or not key_val.strip():
+                    raise RuntimeError(
+                        f"Secrets Manager 中 {secret_id} 的键 {json_key!r} 不是非空字符串"
+                    )
+                _secret_cache[cache_key] = key_val.strip()
         return _secret_cache[cache_key]
 
 
@@ -118,7 +149,8 @@ async def _resolve_api_key(config: Dict) -> str:
     secret_id = config.get("secretId")
     if secret_id:
         region = config.get("awsRegion") or os.environ.get("AWS_REGION")
-        return await asyncio.to_thread(_fetch_secret, secret_id, region)
+        json_key = config.get("secretKey")
+        return await asyncio.to_thread(_fetch_secret, secret_id, region, json_key)
 
     api_key = os.environ.get(api_key_name)
     if not api_key:

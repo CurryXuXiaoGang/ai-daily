@@ -1,0 +1,204 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: ai-daily — fetch/push 的 Fargate 定时任务、反馈服务用的 IAM 用户
+
+Parameters:
+  ImageTag:
+    Type: String
+    Description: ECR 镜像标签（git sha）
+  SchedulesEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: 是否启用 EventBridge 调度（首次部署先关，手动验证后再开）
+  RepositoryName:
+    Type: String
+    Default: ai-daily
+  ClusterName:
+    Type: String
+    Description: 复用的 ECS 集群名
+  TaskSecurityGroupId:
+    Type: String
+    Description: 复用的任务安全组 ID
+  SubnetIds:
+    Type: CommaDelimitedList
+    Description: 复用的公有子网 ID（逗号分隔）
+  StateBucketName:
+    Type: String
+    Description: 状态桶名（由管理员栈 ai-daily-ci 创建并输出）
+  CommonSecretArn:
+    Type: String
+    Description: llm.secretId 指向的 JSON 密钥的完整 ARN，里面有 deepseekapikey 与两个 Discord 键（aidaily_discord_webhook_url、aidaily_discord_bot_token）
+  LambdaFunctionName:
+    Type: String
+    Default: ai-daily-create-github-issue
+
+Conditions:
+  SchedulesOn: !Equals [!Ref SchedulesEnabled, "true"]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/ai-daily
+      RetentionInDays: 30
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: read-app-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CommonSecretArn
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ai-daily-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: NewsDataReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/news-data/*
+              - Sid: ConfigReadOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/config/config.json
+              - Sid: NewsDataList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${StateBucketName}
+                Condition:
+                  StringLike:
+                    s3:prefix: ["news-data/*"]
+              - Sid: ReadCommonSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CommonSecretArn
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: ai-daily
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: app
+          Image: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${RepositoryName}:${ImageTag}
+          Essential: true
+          Environment:
+            - Name: STATE_BUCKET
+              Value: !Ref StateBucketName
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
+          Secrets:
+            - Name: DISCORD_WEBHOOK_URL
+              ValueFrom: !Sub "${CommonSecretArn}:aidaily_discord_webhook_url::"
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: run-ai-daily-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/ai-daily:*
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt ExecutionRole.Arn
+                  - !GetAtt TaskRole.Arn
+
+  AidailyUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: aidaily
+      Policies:
+        - PolicyName: aidaily-feedback
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeIntakeLambda
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${LambdaFunctionName}
+              - Sid: CursorReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/feedback/*
+              - Sid: FetchFilesReadOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/news-data/*
+              - Sid: ConfigReadOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/config/config.json
+              - Sid: ListStateBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${StateBucketName}
+              - Sid: ReadCommonSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CommonSecretArn
+
+  # {{SCHEDULES}}
+Outputs:
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition

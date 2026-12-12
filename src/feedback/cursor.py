@@ -6,6 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from src.state_sync import upload_cursor_async
+
 DEFAULT_CURSOR_FILE = "news-data/feedback-cursor.json"
 
 
@@ -22,7 +24,7 @@ def load_cursor(path) -> Optional[int]:
 
 
 def save_cursor(path, msg_id) -> None:
-    """只前进不后退：新值不大于现有游标时不写。"""
+    """只前进不后退：新值不大于现有游标时不写。写成功后异步镜像到 S3（仅设置了 STATE_BUCKET 时）。"""
     current = load_cursor(path)
     if current is not None and int(msg_id) <= current:
         return
@@ -36,3 +38,4 @@ def save_cursor(path, msg_id) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    upload_cursor_async(file)
