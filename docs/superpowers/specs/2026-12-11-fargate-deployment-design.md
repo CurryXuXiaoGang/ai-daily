@@ -62,7 +62,7 @@ Secrets Manager：`common_secret`（已有，含 `deepseekapikey`、`aidaily_dis
 - 修改 `schedule` 后必须重新部署才生效。
 - 已知限制：Scheduler 不检查上一次任务是否还在跑；fetch 通常只需几分钟，超过 60 分钟才会重叠，本次不加防护。
 
-**资源规格**：0.5 vCPU / 1 GB，ARM64（暂按 mysecretary 现有规格，实际运行时长和内存占用待验收时测量）。公有 IP 开启（现有子网无 NAT）。
+**资源规格**：0.5 vCPU / 1 GB，ARM64（按 mysecretary 现有规格；实测运行时长见第 8 节，内存占用未测）。公有 IP 开启（现有子网无 NAT）。
 
 **角色（新建）**：
 
