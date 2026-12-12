@@ -2,9 +2,13 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: ai-daily-ci — S3 状态桶、ECR 仓库、GitHub Actions 部署角色、CloudFormation 服务角色（管理员一次性部署）
 
 Parameters:
-  GitHubRepo:
+  GitHubSubjectPrefix:
     Type: String
-    Default: CurryXuXiaoGang/ai-daily
+    Default: repo:CurryXuXiaoGang@363370841/ai-daily@1488512597
+    Description: >-
+      GitHub OIDC 令牌 sub 的前缀。该账号启用了 immutable subject，格式是
+      repo:<owner>@<owner_id>/<repo>@<repo_id>（带数字 ID，不是只写名字）；
+      用 gh api repos/<owner>/<repo>/actions/oidc/customization/sub 查看 sub_claim_prefix
   AppStackName:
     Type: String
     Default: ai-daily-app
@@ -154,7 +158,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:ref:refs/heads/main
+                token.actions.githubusercontent.com:sub: !Sub ${GitHubSubjectPrefix}:ref:refs/heads/main
       Policies:
         - PolicyName: build-and-deploy
           PolicyDocument:

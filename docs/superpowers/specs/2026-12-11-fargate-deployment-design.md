@@ -1,6 +1,6 @@
 # Fargate 部署设计（fetch / push 上 Fargate，反馈服务上 Lightsail）
 
-日期：2026-12-11　状态：待审阅
+日期：2026-12-11　状态：Fargate 部分已上线并验证（2026-12-12），Lightsail 反馈服务待上线与验收
 
 ## 1. 目标与范围
 
@@ -62,7 +62,7 @@ Secrets Manager：`common_secret`（已有，含 `deepseekapikey`、`aidaily_dis
 - 修改 `schedule` 后必须重新部署才生效。
 - 已知限制：Scheduler 不检查上一次任务是否还在跑；fetch 通常只需几分钟，超过 60 分钟才会重叠，本次不加防护。
 
-**资源规格**：0.5 vCPU / 1 GB，ARM64（暂按 mysecretary 现有规格，实际运行时长和内存占用待验收时测量）。公有 IP 开启（现有子网无 NAT）。
+**资源规格**：0.5 vCPU / 1 GB，ARM64（按 mysecretary 现有规格；实测运行时长见第 8 节，内存占用未测）。公有 IP 开启（现有子网无 NAT）。
 
 **角色（新建）**：
 
@@ -123,7 +123,7 @@ feedback/     cursor.json                              不过期
 
 **`deploy-fargate.yml`**（合并到 `main` 触发；`docs/**`、`tests/**` 不触发）：
 
-1. 通过已有的 GitHub OIDC 提供方扮演新建的 `ai-daily-github-deploy` 角色（信任范围：本仓库的 `main`）。
+1. 通过已有的 GitHub OIDC 提供方扮演新建的 `ai-daily-github-deploy` 角色（信任范围：本仓库的 `main`；该账号启用了 immutable subject，所以信任条件里的 `sub` 用带 owner / 仓库数字 ID 的格式 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，由管理员栈参数 `GitHubSubjectPrefix` 提供）。
 2. 在 `ubuntu-24.04-arm` runner 上构建镜像，以 git sha 为标签推送到 ECR `ai-daily`。
 3. 从 S3 读取 `s3://<bucket>/config/config.json`（`aws s3 cp`），用 `_gen_schedule.py` 生成调度参数，读取 `llm.secretId` 写入环境变量 `LLM_SECRET_ID`；写 `STATE_BUCKET_NAME` 到环境变量。对这两个值做格式校验（`^[A-Za-z0-9/_+=.@-]+$`），防止换行注入。
 4. `aws cloudformation deploy`（传入镜像标签、`StateBucketName`、`CommonSecretArn`）。
@@ -141,10 +141,10 @@ feedback/     cursor.json                              不过期
 ## 8. 费用估算（新加坡，ARM，价格取自 AWS Pricing API）
 
 - Fargate 单价：每 vCPU 小时 $0.04045，每 GB 小时 $0.00442；公有 IPv4 每小时 $0.005（任务运行期间才计）。
-- fetch 每月 720 次、push 每月 60 次，按 0.5 vCPU / 1 GB：每次 3 / 5 / 10 分钟分别约 $1.0 / $1.6 / $3.2。**运行时长是假设，待实测。**
+- 实测（2026-12-12，0.5 vCPU / 1 GB）：一次 fetch 任务约 4 分钟、push 约 2 分钟（含启动与状态同步；fetch 的大头是抓取 372 个订阅源，其中约 10 个慢或失败）。按含镜像拉取的保守值 4.5 分钟和 2.5 分钟、每月 fetch 720 次、push 60 次估算：fetch 约 $1.3、push 约 $0.06，公有 IPv4 约 $0.3。内存占用没有测量手段（未开 Container Insights），只知道 1 GB 下两个任务都正常结束；要调小规格得先开监控。
 - Secrets Manager：不新建密钥，`common_secret` 已有，不新增费用。每个密钥每月约 $0.4，本次 $0。
 - Lightsail：沿用现有实例，无新增。
-- 合计约每月 $2 到 $4（比之前少 ~$0.8，省去两个密钥费用）。
+- 合计约每月 $1.7（Fargate 与 IPv4；S3 与日志可忽略）。
 
 ## 9. 测试与验收
 
