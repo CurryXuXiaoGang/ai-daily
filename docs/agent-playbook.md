@@ -1,6 +1,6 @@
 # Agent 手册：把 curry-issue 里的 issue 变成 ai-daily 的 PR
 
-本手册约定 EC2 上的 worker 与 agent 如何处理 `curry-issue` 中 `project:ai-daily` 的 issue。worker 的实现在 harness 项目里，这里只定义约定。设计背景见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
+本手册约定 Lightsail 实例 `curry` 上的 worker 与 agent 如何处理 `curry-issue` 中 `project:ai-daily` 的 issue。worker 的实现在 harness 项目里，这里只定义约定。设计背景见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
 
 ## 总原则
 

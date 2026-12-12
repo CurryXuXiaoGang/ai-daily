@@ -19,6 +19,7 @@ from llm import (
     _merge_scores,
     _score_single_batch,
     _resolve_api_key,
+    _fetch_secret,
     call_llm,
     check_llm_available,
     generate_immediate_push,
@@ -662,3 +663,104 @@ class TestScoreBatch:
         assert len(results) == 3
         assert [result["link"] for result in results] == [entry["link"] for entry in entries]
         assert errors == []
+
+
+class TestFetchSecretJsonKey:
+    """_fetch_secret json_key 参数:从 JSON 密钥取指定键"""
+
+    @pytest.mark.asyncio
+    async def test_json_key_value_returned_stripped(self, fake_boto3):
+        """取到 JSON 键的值（含首尾空白被去掉）"""
+        fake_boto3.secret_string = '{"deepseekapikey": "  sk-json-key  "}'
+        config = {
+            "provider": "deepseek",
+            "secretId": "common_secret",
+            "secretKey": "deepseekapikey",
+            "awsRegion": "ap-southeast-1",
+        }
+        result = await _resolve_api_key(config)
+        assert result == "sk-json-key"
+
+    @pytest.mark.asyncio
+    async def test_json_key_missing_raises_with_key_name(self, fake_boto3):
+        """键缺失"""
+        fake_boto3.secret_string = '{"other_key": "sk-other"}'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError, match="deepseekapikey"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_not_json_raises(self, fake_boto3):
+        """不是 JSON"""
+        fake_boto3.secret_string = "not-json-at-all"
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError, match="JSON"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_json_array_raises(self, fake_boto3):
+        """是 JSON 数组（不是对象）"""
+        fake_boto3.secret_string = '["item1", "item2"]'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError, match="JSON"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_value_not_string_raises(self, fake_boto3):
+        """值不是字符串"""
+        fake_boto3.secret_string = '{"deepseekapikey": 12345}'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError, match="deepseekapikey"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_value_empty_string_raises(self, fake_boto3):
+        """值是空串"""
+        fake_boto3.secret_string = '{"deepseekapikey": "   "}'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError, match="deepseekapikey"):
+            await _resolve_api_key(config)
+
+    @pytest.mark.asyncio
+    async def test_without_secret_key_plain_text_behavior_unchanged(self, fake_boto3):
+        """不配 secretKey 时纯文本行为不变"""
+        fake_boto3.secret_string = "sk-plain-text"
+        config = {"provider": "deepseek", "secretId": "prod/ds"}
+        result = await _resolve_api_key(config)
+        assert result == "sk-plain-text"
+
+    @pytest.mark.asyncio
+    async def test_two_keys_from_same_secret_cached_separately(self, fake_boto3):
+        """同一密钥两个键分别缓存"""
+        import llm as llm_module
+
+        fake_boto3.secret_string = '{"key1": "value1", "key2": "value2"}'
+        config1 = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "key1"}
+        config2 = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "key2"}
+        result1 = await _resolve_api_key(config1)
+        result2 = await _resolve_api_key(config2)
+        assert result1 == "value1"
+        assert result2 == "value2"
+        # Both keys cached separately; boto3 called once per unique (secret_id, region, json_key)
+        assert fake_boto3.secret_ids == ["common_secret", "common_secret"]
+        # Third call for key1 must not hit boto3 again
+        await _resolve_api_key(config1)
+        assert len(fake_boto3.secret_ids) == 2
+
+    @pytest.mark.asyncio
+    async def test_resolve_api_key_passes_secret_key(self, fake_boto3):
+        """_resolve_api_key 把 secretKey 传下去"""
+        fake_boto3.secret_string = '{"mykey": "sk-passed"}'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "mykey"}
+        result = await _resolve_api_key(config)
+        assert result == "sk-passed"
+
+    @pytest.mark.asyncio
+    async def test_error_message_does_not_contain_secret_value(self, fake_boto3):
+        """错误信息里不含密钥值"""
+        obvious_value = "SUPER_SECRET_12345_OBVIOUS"
+        fake_boto3.secret_string = f'{{"wrongkey": "{obvious_value}"}}'
+        config = {"provider": "deepseek", "secretId": "common_secret", "secretKey": "deepseekapikey"}
+        with pytest.raises(RuntimeError) as exc_info:
+            await _resolve_api_key(config)
+        assert obvious_value not in str(exc_info.value)

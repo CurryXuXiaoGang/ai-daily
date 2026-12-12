@@ -1,0 +1,17 @@
+[Unit]
+Description=Daily News - Feedback sync (S3 fetch files + git pull)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{USER}}
+Group={{GROUP}}
+WorkingDirectory={{PROJECT_DIR}}
+Environment=UV_BIN={{UV_BIN}}
+EnvironmentFile={{PROJECT_DIR}}/.env
+ExecStart={{UV_BIN}} run --project {{PROJECT_DIR}} python scripts/feedback_sync.py
+ExecStartPost=+/bin/sh -c 'if [ -f {{PROJECT_DIR}}/.restart-needed ]; then rm -f {{PROJECT_DIR}}/.restart-needed; /bin/systemctl restart dnews-feedback.service; fi'
+LogNamespace=dnews
+TimeoutStartSec=5min
+Nice=10

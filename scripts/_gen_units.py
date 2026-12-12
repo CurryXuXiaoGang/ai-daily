@@ -66,6 +66,11 @@ def main() -> int:
     parser.add_argument("--group", required=True)
     parser.add_argument("--uv-bin", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument(
+        "--only-feedback",
+        action="store_true",
+        help="只渲染反馈服务与同步定时器（Lightsail 部署用，不要求 fetch/push 的调度配置）",
+    )
     args = parser.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
@@ -76,17 +81,7 @@ def main() -> int:
     with open(config_path, "r", encoding="utf-8") as f:
         config = json.load(f)
 
-    fetch_min = config["schedule"]["fetch_interval_minutes"]
-    if not isinstance(fetch_min, int) or fetch_min <= 0:
-        raise ValueError(f"fetch_interval_minutes 必须是正整数: {fetch_min}")
-
-    push_crons = config["schedule"]["push_cron"]
-    if not push_crons:
-        raise ValueError("config.schedule.push_cron 不能为空")
-    timezone_hours = config["schedule"].get("timezone_hours")
-    push_lines = "\n".join(
-        f"OnCalendar={cron_to_oncalendar(c, timezone_hours)}" for c in push_crons
-    )
+    feedback_enabled = config.get("feedback", {}).get("enabled", False)
 
     log_retention = config.get("log", {}).get("retention_days", 7)
     if not isinstance(log_retention, int) or log_retention <= 0:
@@ -99,23 +94,57 @@ def main() -> int:
         "UV_BIN": args.uv_bin,
     }
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    summary = []
+    if args.only_feedback:
+        if not feedback_enabled:
+            print("❌ --only-feedback 需要 config.feedback.enabled 为 true", file=sys.stderr)
+            return 2
+        renderings = [
+            ("dnews-feedback.service.tmpl", "dnews-feedback.service", {}),
+            ("dnews-feedback-sync.service.tmpl", "dnews-feedback-sync.service", {}),
+            ("dnews-feedback-sync.timer.tmpl", "dnews-feedback-sync.timer", {}),
+            ("journald-dnews.conf.tmpl", "journald-dnews.conf",
+             {"LOG_RETENTION_DAYS": log_retention}),
+        ]
+        summary.append("  反馈机器人  → 常驻服务 dnews-feedback.service（Restart=always）")
+        summary.append("  同步定时器  → 每 10 分钟（S3 fetch 文件 + git pull）")
+        summary.append(f"  日志保留    → {log_retention} 天")
+    else:
+        fetch_min = config["schedule"]["fetch_interval_minutes"]
+        if not isinstance(fetch_min, int) or fetch_min <= 0:
+            raise ValueError(f"fetch_interval_minutes 必须是正整数: {fetch_min}")
 
-    renderings = [
-        ("dnews-fetch.service.tmpl", "dnews-fetch.service", {}),
-        ("dnews-fetch.timer.tmpl",   "dnews-fetch.timer",
-         {"FETCH_INTERVAL_MIN": fetch_min}),
-        ("dnews-push.service.tmpl",  "dnews-push.service", {}),
-        ("dnews-push.timer.tmpl",    "dnews-push.timer",
-         {"PUSH_ONCALENDAR_LINES": push_lines}),
-        ("journald-dnews.conf.tmpl", "journald-dnews.conf",
-         {"LOG_RETENTION_DAYS": log_retention}),
-    ]
-
-    if config.get("feedback", {}).get("enabled", False):
-        renderings.append(
-            ("dnews-feedback.service.tmpl", "dnews-feedback.service", {})
+        push_crons = config["schedule"]["push_cron"]
+        if not push_crons:
+            raise ValueError("config.schedule.push_cron 不能为空")
+        timezone_hours = config["schedule"].get("timezone_hours")
+        push_lines = "\n".join(
+            f"OnCalendar={cron_to_oncalendar(c, timezone_hours)}" for c in push_crons
         )
+
+        renderings = [
+            ("dnews-fetch.service.tmpl", "dnews-fetch.service", {}),
+            ("dnews-fetch.timer.tmpl",   "dnews-fetch.timer",
+             {"FETCH_INTERVAL_MIN": fetch_min}),
+            ("dnews-push.service.tmpl",  "dnews-push.service", {}),
+            ("dnews-push.timer.tmpl",    "dnews-push.timer",
+             {"PUSH_ONCALENDAR_LINES": push_lines}),
+            ("journald-dnews.conf.tmpl", "journald-dnews.conf",
+             {"LOG_RETENTION_DAYS": log_retention}),
+        ]
+        if feedback_enabled:
+            renderings.append(
+                ("dnews-feedback.service.tmpl", "dnews-feedback.service", {})
+            )
+
+        summary.append(f"  fetch 间隔  → 每 {fetch_min} 分钟（间隔触发，从上次完成开始计时）")
+        for c, line in zip(push_crons, push_lines.split("\n")):
+            summary.append(f"  push '{c}' → {line}")
+        summary.append(f"  日志保留    → {log_retention} 天")
+        if feedback_enabled:
+            summary.append("  反馈机器人  → 常驻服务 dnews-feedback.service（Restart=always）")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"📂 输出目录: {output_dir}")
     for tpl_name, out_name, extra in renderings:
@@ -127,13 +156,9 @@ def main() -> int:
         (output_dir / out_name).write_text(rendered, encoding="utf-8")
         print(f"  ✓ {out_name}")
 
-    print(f"\n生成参数:")
-    print(f"  fetch 间隔  → 每 {fetch_min} 分钟（间隔触发，从上次完成开始计时）")
-    for c, line in zip(push_crons, push_lines.split("\n")):
-        print(f"  push '{c}' → {line}")
-    print(f"  日志保留    → {log_retention} 天")
-    if config.get("feedback", {}).get("enabled", False):
-        print("  反馈机器人  → 常驻服务 dnews-feedback.service（Restart=always）")
+    print("\n生成参数:")
+    for line in summary:
+        print(line)
     return 0
 
 

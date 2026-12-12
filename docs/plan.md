@@ -33,7 +33,8 @@
 | RSS延迟防护 | fetch_lookback_minutes | 防止RSS延迟导致漏读 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
 | LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
-| 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取纯文本 key；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
+| 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取 key（纯文本，或配合 `llm.secretKey` 取 JSON 密钥里的指定键）；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
+| LLM 密钥来源（本部署） | 沿用已有的 JSON 密钥 `common_secret`，新增 `llm.secretKey`（值 `deepseekapikey`），避免再维护一份专用密钥 | IAM 只能授权到整个密钥，任务角色与 `aidaily` 用户可读 `common_secret` 的所有键；如需收紧，改用专用密钥并去掉 `secretKey` |
 | 推送定时器时区 | `_gen_units.py` 把 `schedule.timezone_hours` 渲染进 `OnCalendar`（`Etc/GMT-N` / `UTC`），省略时不加后缀 | 应用按 `timezone_hours` 解释 `push_cron`，而 systemd 默认按服务器系统时区触发（AWS 默认 UTC），两处不一致会让早/晚报互换；让 `config.json` 成为唯一来源，不要求改服务器时区 |
 | 日志推送平台 | 新增 `push.log`，打印标题+正文到 stdout | 本机连不上飞书/Discord 时无需外部渠道即可看到推送结果；systemd 下自动进 journald；走现有平台工厂，无需改调用方 |
 | 代理拦截 HTTPS 时的 TLS | 不改代码，导出系统钥匙串为 PEM 并设 `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` | 网络拦截 HTTPS 且 python.org 版 Python 无系统 CA；`truststore` 需在 import aiohttp 前注入，侵入启动顺序，且仅本地环境需要，不值得进生产依赖 |
@@ -44,14 +45,37 @@
 | 兴趣加分上限 | 封顶 `filter.hot_threshold - 1` | 90 分的含义是"官方首发里程碑",不能被个人兴趣稀释成即时快讯 |
 | 反馈状态存放(已被取代) | 上一版为独立 `news-data/feedback-state.json` | 2026-12-11 起改为仓库内 `preferences/` 文件,见下面几行 |
 | 偏好入库方式 | 偏好存成仓库里的 `preferences/`(每项一个 JSON),agent 通过 PR 修改;PR 上跑校验 | 服务器无持久盘且会更换;每项一个文件使并行 PR 互不冲突 |
-| 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → EC2 worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 EC2;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
+| 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → Lightsail worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 Lightsail;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
 | 仓库可见性与 main 保护 | ai-daily 保持公开并为 `main` 开启保护(必须走 PR,必选检查 `validate-preferences`);规则/偏好/源文件公开可见 | 公开仓库可免费开保护;原始请求保留在私有仓库 |
 | 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info`。回复的是 GitHub / HN 等非 RSS 板块推送并说"这个源别推了"时,issue 里 `sources` 为空,应用照常建 issue,由 agent 追问具体源名称或 RSS 地址 | 应用不再持有任何待确认的本地状态;来源反查只覆盖 RSS 条目,不在应用侧为非 RSS 板块加特例 |
+| 云端部署形态 | fetch/push 以一次性任务跑在复用的 Fargate 集群上(EventBridge Scheduler),反馈服务常驻在 Lightsail 实例 `curry`;状态放 S3（桶由管理员栈 `ai-daily-ci` 创建）;config.json 放私有 S3 `config/config.json`;Discord 凭据与 LLM key 放已有的 `common_secret` | Fargate 本地盘是临时的,状态必须进 S3;Lightsail 机器可能被擦掉重建,所以机器上只放可重建的东西(代码、bootstrap 渲染的配置),游标镜像到 S3;用户不想新建密钥;桶挪到管理员栈以便首次部署前就能放配置 |
+| 部署配置存放 | config.json 放私有 S3 对象（`config/config.json`），两个 Discord 凭据作为键加进已有的 `common_secret`（`aidaily_discord_webhook_url`、`aidaily_discord_bot_token`），不新建任何 Secrets Manager 密钥 | 用户不想新建密钥；CI 只需读一个 S3 对象而不必读整个共用密钥；状态桶挪到管理员栈以便首次部署前就能放配置 |
+| 调度来源 | 部署时由 `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 生成 Scheduler 资源 | push 靠 `push_cron` 判早晚报,调度与它错位会让早晚报互换;沿用 `_gen_units.py` 的"配置唯一来源"做法 |
+| 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
+| Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀（含 `config/config.json`）、读 `common_secret` | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
 
 ## 开发进度
 
+**2026-12-12**
+
+- 🚧 部署配置改放 S3、Discord 凭据改放 `common_secret`、状态桶挪到管理员栈
+  - `config.json`（不含凭据）放私有 S3 对象 `config/config.json`，`common_secret` 新增两个键 `aidaily_discord_webhook_url`、`aidaily_discord_bot_token`
+  - 状态桶从应用栈（`ai-daily-app`）挪到管理员栈（`ai-daily-ci`），应用栈改为引用参数 `StateBucketName`
+  - `src/state_sync.py` 新增 `CONFIG_KEY` 常量与 `fetch_config()` 函数及 CLI 子命令 `fetch-config`
+  - `docker/entrypoint.sh` 新增第一步 `fetch-config`（失败即终止）
+  - `scripts/pull_config.py` 重写：从 S3 拉 config.json，从 `common_secret` 取 bot token，`CONFIG_SECRET`/`ENV_SECRET` 参数改为 `--secret-id`
+  - `scripts/bootstrap-feedback.sh` 环境变量改用 `COMMON_SECRET`（默认 `common_secret`）
+  - `deploy/fargate/ci.yaml`：参数 `LlmSecretName` 改名为 `CommonSecretName`；新增 `StateBucket`；部署角色改为读 S3 config 对象（不读密钥值）；服务角色去掉 S3 `*` 语句
+  - `deploy/fargate/template.yaml`：去掉 `StateBucket` 资源；`ConfigSecretArn`/`EnvSecretArn`/`LlmSecretArn` 合并为 `CommonSecretArn`；容器只注入 `DISCORD_WEBHOOK_URL`（不再有 `APP_CONFIG_JSON`/`DISCORD_BOT_TOKEN`）；IAM 用户新增 `config/config.json` 只读权限
+  - `.github/workflows/deploy-fargate.yml`：从 S3 读 config.json（替代 Secrets Manager）；写入 `STATE_BUCKET_NAME` 环境变量；部署覆盖项改用 `StateBucketName`/`CommonSecretArn`；对值做格式校验防换行注入
+
 **2026-12-11**
 
+- 🚧 云端部署(Fargate + Lightsail)代码与文档已实现,待上线与验收
+  - LLM 密钥来源：改用已有 JSON 密钥 `common_secret`（键 `deepseekapikey`），新增 `llm.secretKey` 配置项；`ci.yaml` 管理员栈新增参数 `LlmSecretName`（默认 `common_secret`），部署工作流从 config 读取 `llm.secretId` 并传给 `LlmSecretArn`，不再硬编码 `ai-daily/llm-key`
+  - fetch/push:Dockerfile + 入口脚本(拉状态、跑任务、回传状态)、`src/state_sync.py`(S3 同步,`STATE_BUCKET` 未设置时为 no-op)、`scripts/_gen_schedule.py`(调度从 `config.json` 渲染)、`deploy/fargate/template.yaml`(应用栈)与 `ci.yaml`(管理员栈)、`deploy-fargate.yml`(合并后部署)
+  - 反馈服务:游标镜像到 S3、`dnews-feedback-sync.timer`(每 10 分钟同步 fetch 文件与 `git pull`)、`scripts/bootstrap-feedback.sh`(幂等,机器可擦掉重建)
+  - 设计见 [`docs/superpowers/specs/2026-12-11-fargate-deployment-design.md`](superpowers/specs/2026-12-11-fargate-deployment-design.md),计划见 [`docs/superpowers/plans/2026-12-11-fargate-deployment.md`](superpowers/plans/2026-12-11-fargate-deployment.md),运维手册见 [`deploy/fargate/README.md`](../deploy/fargate/README.md)
 - ✅ 反馈改为 issue 驱动的偏好入库(取代 2026-12-10 的本地状态写入路径)
   - 应用:过滤 → LLM 分类(request/chat)→ 调 Lambda;不碰 GitHub;回执带 issue 链接
   - Lambda `issue-intake`(`deploy/issue-intake/`,标准库 + CloudFormation 模板)在私有仓库 `curry-issue` 建 issue,按 `dedupe_key` 去重,接口与项目无关
@@ -63,8 +87,8 @@
   - 部署注意:`aws cloudformation deploy` 对未传的参数沿用栈内旧值,已有栈改函数名必须显式传 `FunctionName=...`
   - 其余验收:`preferences/` 读时调分(合法规则生效、封顶/下限、`block`、非法文件只警告,磁盘上仍是原始分;用已有 fetch 数据与 fetch 实际调用的函数验证,没有跑真实 fetch,以免触发 LLM 与 Discord 推送)、`validate-preferences` 检查(合法文件通过、非法文件失败)均已通过;`main` 保护此前已开启(必须走 PR、必选检查 `validate-preferences`、禁止强推与删除)
   - 修复 `scripts/protect-main.sh` 末行 `$CHECK）` 在 macOS bash 3.2 + UTF-8 下被当成变量名的一部分,`set -u` 报错、退出码非 0(保护本身已应用成功),并补回归测试
-  - 未完成:EC2 worker 尚未实现,issue 暂时只会停在 `curry-issue`,无法验证"worker/agent 按手册开 PR"
-- 待办(不在本次范围):Docker 化与 Fargate 调度、GitHub Actions 部署到 ECS、Lambda 部署脚本、CloudWatch 自动建 issue、EC2 worker 实现、pytest CI
+  - 未完成:Lightsail worker 尚未实现,issue 暂时只会停在 `curry-issue`,无法验证"worker/agent 按手册开 PR"
+- 待办(不在本次范围):Lambda 部署脚本、CloudWatch 自动建 issue、Lightsail worker 实现、pytest CI
 
 **2026-12-10**
 

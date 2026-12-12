@@ -168,7 +168,7 @@ deploy/issue-intake/       把请求落成私有仓库 curry-issue 里 issue 的
 
 用户在推送频道里发消息,系统把请求变成 PR,审核合并并部署后增删订阅源、调整评分规则与偏好。详细设计见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。架构层关键约束:
 
-- **应用不碰 GitHub**:`dnews-feedback.service`(discord.py Gateway)过滤、用 LLM 分类后,通过 boto3 调 Lambda `issue-intake`,由它在私有仓库 `curry-issue` 建 issue;EC2 上的 worker 轮询 issue,交给 agent 修改本仓库的 `preferences/` 并开 PR
+- **应用不碰 GitHub**:`dnews-feedback.service`(discord.py Gateway)过滤、用 LLM 分类后,通过 boto3 调 Lambda `issue-intake`,由它在私有仓库 `curry-issue` 建 issue;Lightsail 实例 `curry` 上的 worker 轮询 issue,交给 agent 修改本仓库的 `preferences/` 并开 PR
 - **偏好是仓库里的文件**:`preferences/` 每项一个 JSON 文件(rules / prefs / sources/add / sources/block),经 PR 入库、随镜像发布;`scripts/validate_preferences.py` 在 PR 上校验(`validate-preferences` 是 `main` 保护的必选检查)
 - **合并并部署后才生效**:服务器上没有可变的偏好状态;fetch/push 每次启动读取 `preferences/`,缺失或损坏按"无偏好"放行
 - 评分规则是**读时视图**:磁盘上的 fetch 文件只存 LLM 原始分,规则在热点判定与 `min_score` 过滤处现算;加分封顶 `filter.hot_threshold - 1`
@@ -190,7 +190,7 @@ deploy/issue-intake/       把请求落成私有仓库 curry-issue 里 issue 的
 - 所有持久化数据落在项目根目录的 `news-data/`：按日期分片的 `fetch-*.json` / `push-*.md` / `notify-*.md`
 - `preferences/`:用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库、随镜像发布;`news-data/feedback-cursor.json` 只存 Discord 消息游标(原子写),丢失等同首次启动
 - 过期文件由 fetch job 在每次执行后清理，保留窗口由 `filter.keep_days` 控制
-- 没有数据库、没有外部缓存、没有跨机器同步；状态完全可由文件系统重建
+- 没有数据库、没有外部缓存；本地与 systemd 部署下状态完全由文件系统承载，云端部署时 `news-data/` 与反馈游标以 S3 为准（见「云端部署形态」）
 - 敏感信息（API Key、Webhook URL）只通过环境变量注入，禁止写入 `config.json` 或代码
 
 ## 配置与约束
@@ -218,7 +218,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 凭证获取：`llm.sso` 为 true 时，`call_llm` 每次调用前执行 `llm.apiKeyCommand` 并以 stdout 作为 Bearer token，不缓存——token 会过期，由命令自己负责刷新。缺少 `apiKeyCommand` 抛 `ValueError`，命令非零退出或无输出抛 `RuntimeError`（带 stderr）。命令本身属于本机配置，只写在已 gitignore 的 `config.json`。
 
-`sso` 为 false 且配置了 `llm.secretId` 时（AWS 部署），从 Secrets Manager 读取该密钥的 `SecretString`（仅支持纯文本）作为 key；区域取 `llm.awsRegion`，缺省取 `AWS_REGION`；认证走 boto3 默认凭证链（EC2 实例角色等，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue`。`_fetch_secret` 在线程里执行 boto3 同步调用，按 `(secretId, region)` 在进程内缓存并加锁，并发首次调用也只请求一次——fetch/push 是一次性进程，密钥轮换后下次运行自然生效，`loop` 模式需重启。取不到、空值或二进制密钥抛 `RuntimeError`（带 secretId，不含密钥值）。
+`sso` 为 false 且配置了 `llm.secretId` 时（AWS 部署），从 Secrets Manager 读取该密钥作为 key；区域取 `llm.awsRegion`，缺省取 `AWS_REGION`；认证走 boto3 默认凭证链（EC2 实例角色等，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue`。支持两种模式：未配 `llm.secretKey` 时把 `SecretString` 当纯文本使用（strip 后即为 key）；配了 `llm.secretKey` 时把 `SecretString` 解析为 JSON 对象，取该键的值（必须是非空字符串，strip 后返回），适合已有多键 JSON 密钥的场景。`_fetch_secret` 在线程里执行 boto3 同步调用，按 `(secretId, region, json_key)` 在进程内缓存并加锁，并发首次调用也只请求一次——同一密钥的两个不同键各有独立缓存条目；fetch/push 是一次性进程，密钥轮换后下次运行自然生效，`loop` 模式需重启。取不到、`SecretString` 为空抛 `RuntimeError`（带 secretId，不含密钥值）；JSON 解析失败有四种不同错误：不是合法 JSON、不是 JSON 对象、缺少指定键、该键值不是非空字符串。
 
 两者都没开时读 `apiKeyName` 指向的环境变量（本地模式，通常来自 `.env`）。优先级：`sso` > `secretId` > 环境变量；"本地还是 AWS"只由各环境自己的 `config.json` 里有没有 `secretId` 决定，不做自动探测。仅 LLM key 走 Secrets Manager，webhook / GitHub token 仍在 `.env`。
 
@@ -244,6 +244,29 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 ### 环境变量
 
 敏感凭证名通过 config.json 的 `*.apiKeyName` 字段指定环境变量名，由 `os.environ` 读取；约定通过 `.env` 提供，systemd 部署时 install.sh 会注入到 service 单元的 `EnvironmentFile`。
+
+云端部署新增的环境变量：`STATE_BUCKET`（S3 状态桶名，未设置则纯本地）、`AWS_DEFAULT_REGION`（Lightsail 的 `.env` 里设置，boto3 用；Fargate 任务定义同样设置 `AWS_DEFAULT_REGION`，值为栈所在区域）。
+
+## 云端部署形态（Fargate + Lightsail）
+
+设计见 `docs/superpowers/specs/2026-12-11-fargate-deployment-design.md`，上线与运维见 `deploy/fargate/README.md`。
+
+| 部分 | 位置 | 说明 |
+|---|---|---|
+| fetch / push | ECS Fargate（复用已有集群与网络），EventBridge Scheduler 触发一次性任务 | 镜像由 `Dockerfile` 构建；`docker/entrypoint.sh` 拉 config、拉状态、跑任务、回传状态，保留任务退出码 |
+| 反馈服务 | Lightsail 实例 `curry`，systemd 常驻 `dnews-feedback.service`，运行用户 `aidaily` | 机器可被擦掉重建，`scripts/bootstrap-feedback.sh` 幂等 |
+| 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
+| 配置与密钥 | config.json（不含凭据）放私有 S3 `config/config.json`；Discord 凭据与 LLM key 放已有的 `common_secret` | 镜像不含 `config.json` 与 `.env`；不新建 Secrets Manager 密钥 |
+| 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC |
+| 部署 | 合并到 `main` 后 GitHub Actions（OIDC）构建 ARM64 镜像并部署 `ai-daily-app` 栈 | 管理员栈 `ai-daily-ci` 一次性部署；部署角色不含 IAM 管理权限 |
+
+要点：
+
+- `STATE_BUCKET` 未设置时，`state_sync` 的所有入口都是 no-op，本地与 systemd 部署行为不变。
+- fetch / push 开始前拉取 `news-data/` 失败会终止任务（缺少历史数据会重复推送）；结束后回传失败使本次任务失败。
+- 游标：`save_cursor` 写本地成功后由单线程池异步镜像到 `feedback/cursor.json`，失败只警告；服务启动前 `ExecStartPre` 在本地缺失时从 S3 恢复。
+- Lightsail 的 `dnews-feedback-sync.timer` 每 10 分钟下载 S3 的 `fetch-*.json`（来源反查要读）并 `git pull`；仅当 `src/`、`prompts/`、依赖文件变化时标记重启，`preferences/` 变化不用重启。
+- 已知限制：Scheduler 不检查上一次任务是否还在跑，fetch 超过调度间隔才会重叠。
 
 ## systemd 部署形态
 
