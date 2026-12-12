@@ -1,7 +1,7 @@
 name: deploy-fargate
 
 # 合并到 main 后构建镜像并部署应用栈。
-# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、两个密钥、GitHub 变量）。
+# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、上传 config.json 到 S3、GitHub 变量）。
 on:
   push:
     branches: [main]
@@ -53,14 +53,36 @@ jobs:
           python-version: "3.12"
 
       - name: 按 config.json 渲染调度
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
-          aws secretsmanager get-secret-value --secret-id ai-daily/config \
-            --query SecretString --output text > "$RUNNER_TEMP/config.json"
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          BUCKET="ai-daily-${ACCOUNT}-${AWS_REGION}"
+          aws s3 cp "s3://$BUCKET/config/config.json" "$RUNNER_TEMP/config.json"
+          STATE_BUCKET_NAME="$BUCKET"
+          python3 -c "
+          import json, sys, os, re
+          d = json.load(open(sys.argv[1]))
+          v = d.get('llm', {}).get('secretId', '')
+          if not v:
+              sys.stderr.write('config.json 里缺少 llm.secretId\n')
+              sys.exit(1)
+          valid = re.compile(r'^[A-Za-z0-9/_+=.@-]+$')
+          if not valid.match(v):
+              sys.stderr.write('llm.secretId 含非法字符\n')
+              sys.exit(1)
+          bucket = os.environ['STATE_BUCKET_NAME']
+          if not valid.match(bucket):
+              sys.stderr.write('STATE_BUCKET_NAME 含非法字符\n')
+              sys.exit(1)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('LLM_SECRET_ID=' + v + '\n')
+              f.write('STATE_BUCKET_NAME=' + bucket + '\n')
+          " "$RUNNER_TEMP/config.json"
           python scripts/_gen_schedule.py \
             --config "$RUNNER_TEMP/config.json" \
             --template deploy/fargate/template.yaml \
             --output "$RUNNER_TEMP/template.yaml"
-          python3 -c "import json,sys,os; d=json.load(open(sys.argv[1])); v=d.get('llm',{}).get('secretId',''); (sys.stderr.write('ai-daily/config 里缺少 llm.secretId\n') or sys.exit(1)) if not v else open(os.environ['GITHUB_ENV'],'a').write('LLM_SECRET_ID='+v+'\n')" "$RUNNER_TEMP/config.json"
           rm -f "$RUNNER_TEMP/config.json"
 
       - name: 部署应用栈
@@ -79,9 +101,8 @@ jobs:
             "ClusterName=$CLUSTER_NAME"
             "TaskSecurityGroupId=$TASK_SG_ID"
             "SubnetIds=$SUBNET_IDS"
-            "ConfigSecretArn=$(secret_arn ai-daily/config)"
-            "EnvSecretArn=$(secret_arn ai-daily/env)"
-            "LlmSecretArn=$(secret_arn "$LLM_SECRET_ID")"
+            "StateBucketName=$STATE_BUCKET_NAME"
+            "CommonSecretArn=$(secret_arn "$LLM_SECRET_ID")"
           )
           if [[ -n "$SCHEDULES_INPUT" && "$SCHEDULES_INPUT" != "keep" ]]; then
             OVERRIDES+=("SchedulesEnabled=$SCHEDULES_INPUT")

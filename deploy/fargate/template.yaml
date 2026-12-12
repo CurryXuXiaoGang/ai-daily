@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: ai-daily — fetch/push 的 Fargate 定时任务、S3 状态桶、反馈服务用的 IAM 用户
+Description: ai-daily — fetch/push 的 Fargate 定时任务、反馈服务用的 IAM 用户
 
 Parameters:
   ImageTag:
@@ -22,15 +22,12 @@ Parameters:
   SubnetIds:
     Type: CommaDelimitedList
     Description: 复用的公有子网 ID（逗号分隔）
-  ConfigSecretArn:
+  StateBucketName:
     Type: String
-    Description: ai-daily/config 的完整 ARN（config.json 原文）
-  EnvSecretArn:
+    Description: 状态桶名（由管理员栈 ai-daily-ci 创建并输出）
+  CommonSecretArn:
     Type: String
-    Description: ai-daily/env 的完整 ARN（JSON：DISCORD_WEBHOOK_URL 等）
-  LlmSecretArn:
-    Type: String
-    Description: LLM key 所在密钥的完整 ARN，可以是含多个键的 JSON 密钥（键名由 llm.secretKey 指定）
+    Description: llm.secretId 指向的 JSON 密钥的完整 ARN，里面有 deepseekapikey 与两个 Discord 键（aidaily_discord_webhook_url、aidaily_discord_bot_token）
   LambdaFunctionName:
     Type: String
     Default: ai-daily-create-github-issue
@@ -39,28 +36,6 @@ Conditions:
   SchedulesOn: !Equals [!Ref SchedulesEnabled, "true"]
 
 Resources:
-  StateBucket:
-    Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      BucketName: !Sub ai-daily-${AWS::AccountId}-${AWS::Region}
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
-      LifecycleConfiguration:
-        Rules:
-          - Id: expire-news-data
-            Status: Enabled
-            Prefix: news-data/
-            ExpirationInDays: 8
-
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -86,9 +61,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref ConfigSecretArn
-                  - !Ref EnvSecretArn
+                Resource: !Ref CommonSecretArn
 
   TaskRole:
     Type: AWS::IAM::Role
@@ -110,18 +83,22 @@ Resources:
                 Action:
                   - s3:GetObject
                   - s3:PutObject
-                Resource: !Sub ${StateBucket.Arn}/news-data/*
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/news-data/*
+              - Sid: ConfigReadOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/config/config.json
               - Sid: NewsDataList
                 Effect: Allow
                 Action: s3:ListBucket
-                Resource: !GetAtt StateBucket.Arn
+                Resource: !Sub arn:aws:s3:::${StateBucketName}
                 Condition:
                   StringLike:
                     s3:prefix: ["news-data/*"]
-              - Sid: ReadLlmKey
+              - Sid: ReadCommonSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: !Ref LlmSecretArn
+                Resource: !Ref CommonSecretArn
 
   TaskDefinition:
     Type: AWS::ECS::TaskDefinition
@@ -142,14 +119,12 @@ Resources:
           Essential: true
           Environment:
             - Name: STATE_BUCKET
-              Value: !Ref StateBucket
+              Value: !Ref StateBucketName
             - Name: AWS_DEFAULT_REGION
               Value: !Ref AWS::Region
           Secrets:
-            - Name: APP_CONFIG_JSON
-              ValueFrom: !Ref ConfigSecretArn
             - Name: DISCORD_WEBHOOK_URL
-              ValueFrom: !Sub "${EnvSecretArn}:DISCORD_WEBHOOK_URL::"
+              ValueFrom: !Sub "${CommonSecretArn}:aidaily_discord_webhook_url::"
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -205,26 +180,25 @@ Resources:
                 Action:
                   - s3:GetObject
                   - s3:PutObject
-                Resource: !Sub ${StateBucket.Arn}/feedback/*
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/feedback/*
               - Sid: FetchFilesReadOnly
                 Effect: Allow
                 Action: s3:GetObject
-                Resource: !Sub ${StateBucket.Arn}/news-data/*
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/news-data/*
+              - Sid: ConfigReadOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/config/config.json
               - Sid: ListStateBucket
                 Effect: Allow
                 Action: s3:ListBucket
-                Resource: !GetAtt StateBucket.Arn
-              - Sid: ReadDeploymentSecrets
+                Resource: !Sub arn:aws:s3:::${StateBucketName}
+              - Sid: ReadCommonSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref ConfigSecretArn
-                  - !Ref EnvSecretArn
-                  - !Ref LlmSecretArn
+                Resource: !Ref CommonSecretArn
 
   # {{SCHEDULES}}
 Outputs:
-  StateBucketName:
-    Value: !Ref StateBucket
   TaskDefinitionArn:
     Value: !Ref TaskDefinition

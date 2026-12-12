@@ -59,8 +59,12 @@ def test_deploy_overrides_match_the_template_parameters():
     passed = set(re.findall(r'"([A-Za-z]+)=', text))
     assert {
         "ImageTag", "ClusterName", "TaskSecurityGroupId", "SubnetIds",
-        "ConfigSecretArn", "EnvSecretArn", "LlmSecretArn",
+        "StateBucketName", "CommonSecretArn",
     } <= passed
+    # Old params must not appear
+    assert "ConfigSecretArn" not in passed
+    assert "EnvSecretArn" not in passed
+    assert "LlmSecretArn" not in passed
     assert passed <= set(template["Parameters"])
 
 
@@ -70,11 +74,16 @@ def test_deploy_schedule_switch_is_only_overridden_when_asked():
     assert 'OVERRIDES+=("SchedulesEnabled=$SCHEDULES_INPUT")' in text
 
 
-def test_deploy_renders_schedules_from_the_config_secret_and_cleans_up():
+def test_deploy_fetches_config_from_s3_and_cleans_up():
+    """配置从 S3 读取（不再是 Secrets Manager），删除临时文件。"""
     text = DEPLOY.read_text(encoding="utf-8")
     assert "scripts/_gen_schedule.py" in text
-    assert "--secret-id ai-daily/config" in text
+    assert "aws s3 cp" in text
+    assert "config/config.json" in text
     assert 'rm -f "$RUNNER_TEMP/config.json"' in text
+    # Old secret-based config must not appear
+    assert "--secret-id ai-daily/config" not in text
+    assert "ai-daily/env" not in text
 
 
 def test_deploy_hardcodes_no_account_or_network_identifiers():
@@ -87,7 +96,7 @@ def test_deploy_hardcodes_no_account_or_network_identifiers():
 def test_llm_secret_comes_from_config_not_hardcoded():
     text = DEPLOY.read_text(encoding="utf-8")
     assert "ai-daily/llm-key" not in text
-    assert 'LlmSecretArn=$(secret_arn "$LLM_SECRET_ID")' in text
+    assert 'CommonSecretArn=$(secret_arn "$LLM_SECRET_ID")' in text
 
 
 def test_llm_secret_id_extracted_before_config_deleted():

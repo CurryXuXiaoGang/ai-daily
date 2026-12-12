@@ -245,7 +245,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 敏感凭证名通过 config.json 的 `*.apiKeyName` 字段指定环境变量名，由 `os.environ` 读取；约定通过 `.env` 提供，systemd 部署时 install.sh 会注入到 service 单元的 `EnvironmentFile`。
 
-云端部署新增的环境变量：`STATE_BUCKET`（S3 状态桶名，未设置则纯本地）、`AWS_DEFAULT_REGION`（Lightsail 的 `.env` 里设置，boto3 用；Fargate 任务定义同样设置 `AWS_DEFAULT_REGION`，值为栈所在区域）、`APP_CONFIG_JSON`（仅 Fargate 入口脚本读取，内容写成 `config.json`）。
+云端部署新增的环境变量：`STATE_BUCKET`（S3 状态桶名，未设置则纯本地）、`AWS_DEFAULT_REGION`（Lightsail 的 `.env` 里设置，boto3 用；Fargate 任务定义同样设置 `AWS_DEFAULT_REGION`，值为栈所在区域）。
 
 ## 云端部署形态（Fargate + Lightsail）
 
@@ -253,10 +253,10 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 | 部分 | 位置 | 说明 |
 |---|---|---|
-| fetch / push | ECS Fargate（复用已有集群与网络），EventBridge Scheduler 触发一次性任务 | 镜像由 `Dockerfile` 构建；`docker/entrypoint.sh` 写配置、拉状态、跑任务、回传状态，保留任务退出码 |
+| fetch / push | ECS Fargate（复用已有集群与网络），EventBridge Scheduler 触发一次性任务 | 镜像由 `Dockerfile` 构建；`docker/entrypoint.sh` 拉 config、拉状态、跑任务、回传状态，保留任务退出码 |
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻 `dnews-feedback.service`，运行用户 `aidaily` | 机器可被擦掉重建，`scripts/bootstrap-feedback.sh` 幂等 |
 | 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
-| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`llm.secretId` 指向的密钥（本部署为 `common_secret` 的 `deepseekapikey` 键） | 镜像不含 `config.json` 与 `.env` |
+| 配置与密钥 | config.json（不含凭据）放私有 S3 `config/config.json`；Discord 凭据与 LLM key 放已有的 `common_secret` | 镜像不含 `config.json` 与 `.env`；不新建 Secrets Manager 密钥 |
 | 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC |
 | 部署 | 合并到 `main` 后 GitHub Actions（OIDC）构建 ARM64 镜像并部署 `ai-daily-app` 栈 | 管理员栈 `ai-daily-ci` 一次性部署；部署角色不含 IAM 管理权限 |
 

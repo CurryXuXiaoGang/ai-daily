@@ -16,6 +16,7 @@ from typing import Callable, Iterator, Optional
 
 NEWS_PREFIX = "news-data/"
 CURSOR_KEY = "feedback/cursor.json"
+CONFIG_KEY = "config/config.json"
 DEFAULT_NEWS_DIR = "news-data"
 
 
@@ -119,6 +120,46 @@ def push(bucket: str, prefix: str, local_dir, *, client=None) -> int:
     return count
 
 
+def fetch_config(dest="config.json", *, client=None) -> bool:
+    """从 S3 下载 config/config.json 写到本地（权限 600，原子写）。
+
+    未设置 STATE_BUCKET 时返回 False（不创建 S3 客户端）；
+    对象不存在时抛 RuntimeError；内容不是 JSON 对象时抛 RuntimeError。
+    """
+    bucket = state_bucket()
+    if not bucket:
+        return False
+    from botocore.exceptions import ClientError
+
+    client = client or _client()
+    try:
+        body = client.get_object(Bucket=bucket, Key=CONFIG_KEY)["Body"].read()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            raise RuntimeError(
+                f"s3://{bucket}/{CONFIG_KEY} 不存在，请先上传部署用的 config.json：\n"
+                f"  aws s3 cp config.aws.json s3://{bucket}/{CONFIG_KEY}"
+            ) from exc
+        raise
+    try:
+        parsed = json.loads(body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"s3://{bucket}/{CONFIG_KEY} 内容不是合法 JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError(
+            f"s3://{bucket}/{CONFIG_KEY} 必须是 JSON 对象，实际是 {type(parsed).__name__}"
+        )
+    target = Path(dest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(body)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+    return True
+
+
 def upload_cursor(path, *, client=None) -> None:
     bucket = state_bucket()
     if not bucket:
@@ -182,6 +223,8 @@ def _configured_cursor_file() -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.state_sync")
     sub = parser.add_subparsers(dest="command", required=True)
+    fc_parser = sub.add_parser("fetch-config", help="从 S3 下载 config/config.json")
+    fc_parser.add_argument("--out", default="config.json", help="写入路径（默认 config.json）")
     pull_parser = sub.add_parser("pull", help="从 S3 下载 news-data/")
     pull_parser.add_argument("--dir", default=DEFAULT_NEWS_DIR)
     pull_parser.add_argument("--only-fetch", action="store_true", help="只下载 fetch-*.json")
@@ -196,7 +239,11 @@ def main(argv=None) -> int:
         print(f"ℹ️ 未设置 STATE_BUCKET，跳过 {args.command}")
         return 0
     try:
-        if args.command == "pull":
+        if args.command == "fetch-config":
+            fetched = fetch_config(args.out)
+            if fetched:
+                print(f"⬇️ 已从 s3://{bucket}/{CONFIG_KEY} 下载 config.json 到 {args.out}")
+        elif args.command == "pull":
             only = is_fetch_file if args.only_fetch else None
             count = pull(bucket, NEWS_PREFIX, args.dir, only=only)
             print(f"⬇️ 从 s3://{bucket}/{NEWS_PREFIX} 下载 {count} 个文件")

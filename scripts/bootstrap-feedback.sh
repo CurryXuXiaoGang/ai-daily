@@ -3,7 +3,7 @@
 # 前提：已把 IAM 用户 aidaily 的访问密钥放到 /home/aidaily/.aws/credentials（权限 600，属主 aidaily）。
 # 用法：sudo bash scripts/bootstrap-feedback.sh [--dry-run]
 #   --dry-run  只打印将要执行的步骤，不做任何改动
-# 环境变量（均有默认值）：APP_USER APP_DIR REPO_URL CONFIG_SECRET ENV_SECRET AWS_DEFAULT_REGION
+# 环境变量（均有默认值）：APP_USER APP_DIR REPO_URL COMMON_SECRET AWS_DEFAULT_REGION
 # 全新机器上还没有仓库时，先单独下载本脚本再运行：
 #   curl -fsSL https://raw.githubusercontent.com/CurryXuXiaoGang/ai-daily/main/scripts/bootstrap-feedback.sh -o bootstrap-feedback.sh
 set -euo pipefail
@@ -11,8 +11,7 @@ set -euo pipefail
 APP_USER="${APP_USER:-aidaily}"
 APP_DIR="${APP_DIR:-/opt/ai-daily}"
 REPO_URL="${REPO_URL:-https://github.com/CurryXuXiaoGang/ai-daily.git}"
-CONFIG_SECRET="${CONFIG_SECRET:-ai-daily/config}"
-ENV_SECRET="${ENV_SECRET:-ai-daily/env}"
+COMMON_SECRET="${COMMON_SECRET:-common_secret}"
 REGION="${AWS_DEFAULT_REGION:-ap-southeast-1}"
 
 DRY_RUN=0
@@ -71,12 +70,11 @@ else
     run_as git clone "$REPO_URL" "$APP_DIR"
 fi
 
-step "[6/8] 安装依赖并从 Secrets Manager 拉取配置"
+step "[6/8] 安装依赖并从 S3 + Secrets Manager 拉取配置"
 run_as env "AWS_DEFAULT_REGION=$REGION" "$UV_BIN" sync --project "$APP_DIR"
 run_as env "AWS_DEFAULT_REGION=$REGION" "$UV_BIN" run --project "$APP_DIR" \
     python "$APP_DIR/scripts/pull_config.py" \
-    --config-secret "$CONFIG_SECRET" --env-secret "$ENV_SECRET" \
-    --project-dir "$APP_DIR" --region "$REGION"
+    --secret-id "$COMMON_SECRET" --project-dir "$APP_DIR" --region "$REGION"
 
 step "[7/8] 渲染并安装 systemd 单元（只含反馈服务与同步定时器）"
 run mkdir -p "$STAGE"

@@ -39,8 +39,8 @@ def _as_list(value):
 def test_parameters_are_the_contract_with_the_workflow():
     assert set(_template()["Parameters"]) == {
         "ImageTag", "SchedulesEnabled", "RepositoryName", "ClusterName",
-        "TaskSecurityGroupId", "SubnetIds", "ConfigSecretArn", "EnvSecretArn",
-        "LlmSecretArn", "LambdaFunctionName",
+        "TaskSecurityGroupId", "SubnetIds", "StateBucketName", "CommonSecretArn",
+        "LambdaFunctionName",
     }
     params = _template()["Parameters"]
     assert params["SchedulesEnabled"]["Default"] == "false"
@@ -48,19 +48,14 @@ def test_parameters_are_the_contract_with_the_workflow():
     assert params["LambdaFunctionName"]["Default"] == "ai-daily-create-github-issue"
 
 
+def test_state_bucket_is_not_in_app_template():
+    """状态桶已移到管理员栈，应用栈不再创建它。"""
+    resources = _template()["Resources"]
+    assert "StateBucket" not in resources
+
+
 def test_schedule_marker_appears_exactly_once():
     assert _text().count(_gen_schedule.SCHEDULES_MARKER) == 1
-
-
-def test_state_bucket_is_private_retained_and_expires_news_data():
-    bucket = _template()["Resources"]["StateBucket"]
-    assert bucket["DeletionPolicy"] == "Retain"
-    assert bucket["UpdateReplacePolicy"] == "Retain"
-    props = bucket["Properties"]
-    assert all(props["PublicAccessBlockConfiguration"].values())
-    (rule,) = props["LifecycleConfiguration"]["Rules"]
-    assert rule["Prefix"] == "news-data/"
-    assert rule["ExpirationInDays"] == 8 and rule["Status"] == "Enabled"
 
 
 def test_log_group_is_dedicated_with_30_day_retention():
@@ -82,20 +77,29 @@ def test_task_definition_shape():
 
 def test_only_the_secrets_fargate_needs_are_injected():
     (container,) = _template()["Resources"]["TaskDefinition"]["Properties"]["ContainerDefinitions"]
-    assert {s["Name"] for s in container["Secrets"]} == {"APP_CONFIG_JSON", "DISCORD_WEBHOOK_URL"}
+    # Only DISCORD_WEBHOOK_URL in secrets (from CommonSecretArn JSON key)
+    assert {s["Name"] for s in container["Secrets"]} == {"DISCORD_WEBHOOK_URL"}
+    # No APP_CONFIG_JSON and no DISCORD_BOT_TOKEN
+    assert "APP_CONFIG_JSON" not in json.dumps(container)
     assert "DISCORD_BOT_TOKEN" not in json.dumps(container)
+    # Environment has STATE_BUCKET and AWS_DEFAULT_REGION
     assert {e["Name"] for e in container["Environment"]} == {"STATE_BUCKET", "AWS_DEFAULT_REGION"}
     aws_default_region = next(e for e in container["Environment"] if e["Name"] == "AWS_DEFAULT_REGION")
     assert aws_default_region["Value"] == {"Ref": "AWS::Region"}
+    # STATE_BUCKET value is the parameter
+    state_bucket_env = next(e for e in container["Environment"] if e["Name"] == "STATE_BUCKET")
+    assert state_bucket_env["Value"] == {"Ref": "StateBucketName"}
 
 
 def test_roles_are_new_and_scoped():
     resources = _template()["Resources"]
     execution = json.dumps(list(_statements(resources["ExecutionRole"])))
-    assert "ConfigSecretArn" in execution and "EnvSecretArn" in execution
-    assert "LlmSecretArn" not in execution
+    assert "CommonSecretArn" in execution
+    # Old params must NOT appear
+    assert "ConfigSecretArn" not in execution
+    assert "EnvSecretArn" not in execution
     task = json.dumps(list(_statements(resources["TaskRole"])))
-    assert "LlmSecretArn" in task and "news-data/*" in task
+    assert "CommonSecretArn" in task and "news-data/*" in task
     assert "feedback/" not in task
 
 
@@ -126,11 +130,14 @@ def test_aidaily_user_has_exactly_the_documented_permissions():
     text = json.dumps(statements)
     assert "LambdaFunctionName" in text
     assert "feedback/*" in text and "news-data/*" in text
+    # config/config.json GetObject
+    assert "config/config.json" in text
     (listing,) = [s for s in statements if s["Action"] == "s3:ListBucket"]
     # GetObject 对不存在的 key 要返回 404 而不是 403，需要不带前缀条件的 ListBucket
     assert "Condition" not in listing
+    # Only one secret resource (CommonSecretArn)
     secrets = [s for s in statements if s["Action"] == "secretsmanager:GetSecretValue"][0]
-    assert len(secrets["Resource"]) == 3
+    assert secrets["Resource"] == {"Ref": "CommonSecretArn"}
 
 
 def test_rendered_template_contains_the_schedules():
@@ -144,4 +151,4 @@ def test_rendered_template_contains_the_schedules():
 
 
 def test_outputs():
-    assert set(_template()["Outputs"]) == {"StateBucketName", "TaskDefinitionArn"}
+    assert set(_template()["Outputs"]) == {"TaskDefinitionArn"}

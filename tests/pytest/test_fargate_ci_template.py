@@ -32,12 +32,28 @@ def _wildcard_actions(statements):
 
 def test_parameters():
     params = load_template(CI_PATH.read_text(encoding="utf-8"))["Parameters"]
-    assert set(params) == {"GitHubRepo", "AppStackName", "LlmSecretName"}
-    assert params["LlmSecretName"]["Default"] == "common_secret"
+    assert set(params) == {"GitHubRepo", "AppStackName", "CommonSecretName"}
+    assert params["CommonSecretName"]["Default"] == "common_secret"
 
 
 def test_resources():
-    assert set(_resources()) == {"Repository", "CfnServiceRole", "DeployRole"}
+    assert set(_resources()) == {"Repository", "StateBucket", "CfnServiceRole", "DeployRole"}
+
+
+def test_state_bucket_is_private_retained_and_expires_news_data():
+    bucket = _resources()["StateBucket"]
+    assert bucket["DeletionPolicy"] == "Retain"
+    assert bucket["UpdateReplacePolicy"] == "Retain"
+    props = bucket["Properties"]
+    assert all(props["PublicAccessBlockConfiguration"].values())
+    (rule,) = props["LifecycleConfiguration"]["Rules"]
+    assert rule["Prefix"] == "news-data/"
+    assert rule["ExpirationInDays"] == 8 and rule["Status"] == "Enabled"
+
+
+def test_outputs():
+    outputs = load_template(CI_PATH.read_text(encoding="utf-8"))["Outputs"]
+    assert set(outputs) == {"RepositoryUri", "DeployRoleArn", "CfnServiceRoleArn", "StateBucketName"}
 
 
 def test_repository_scans_on_push():
@@ -78,18 +94,24 @@ def test_deploy_role_wildcard_resources_are_limited_to_unscopable_actions():
     }
 
 
-def test_deploy_role_reads_only_the_config_secret_value():
+def test_deploy_role_reads_config_from_s3_not_secrets_manager():
+    """部署角色只读 S3 里的 config 对象，不能读任何密钥的值。"""
     statements = list(_statements(_resources()["DeployRole"]))
-    (reading,) = [s for s in statements if s["Action"] == "secretsmanager:GetSecretValue"]
-    assert "secret:ai-daily/config-*" in json.dumps(reading["Resource"])
-    # deploy role must NOT be able to read common_secret value (GetSecretValue only for ai-daily/config-*)
-    assert "common_secret" not in json.dumps(reading["Resource"])
+    # No GetSecretValue in deploy role
+    secret_reads = [s for s in statements if "secretsmanager:GetSecretValue" in _as_list(s["Action"])]
+    assert secret_reads == [], "部署角色不得有 secretsmanager:GetSecretValue"
+    # Has s3:GetObject for config/config.json only
+    s3_reads = [s for s in statements if "s3:GetObject" in _as_list(s["Action"])]
+    assert len(s3_reads) == 1
+    resource_text = json.dumps(s3_reads[0]["Resource"])
+    assert "config/config.json" in resource_text
+    # Has DescribeSecret only for CommonSecretName (not ai-daily/*)
     (describing,) = [s for s in statements if s["Action"] == "secretsmanager:DescribeSecret"]
     resources = describing["Resource"]
-    assert isinstance(resources, list) and len(resources) == 2
     resources_text = json.dumps(resources)
-    assert "secret:ai-daily/*" in resources_text
-    assert "LlmSecretName" in resources_text
+    assert "CommonSecretName" in resources_text
+    # Must NOT have ai-daily/* in DescribeSecret resources
+    assert "ai-daily/" not in resources_text
 
 
 def test_deploy_role_can_only_touch_the_app_stack():
@@ -103,6 +125,13 @@ def test_service_role_trusts_cloudformation():
     assert role["Properties"]["RoleName"] == "ai-daily-cfn-service"
     (trust,) = role["Properties"]["AssumeRolePolicyDocument"]["Statement"]
     assert trust["Principal"]["Service"] == "cloudformation.amazonaws.com"
+
+
+def test_service_role_has_no_s3_actions():
+    """服务角色不再直接管理状态桶（桶已移至本栈 Resources），不应有 s3:* 语句。"""
+    statements = list(_statements(_resources()["CfnServiceRole"]))
+    s3_actions = {a for s in statements for a in _as_list(s["Action"]) if a.startswith("s3:")}
+    assert s3_actions == set(), f"服务角色不应有 S3 动作，但发现: {s3_actions}"
 
 
 def test_service_role_iam_permissions_are_scoped_to_this_app():
@@ -131,8 +160,3 @@ def test_service_role_wildcard_resources_are_limited_to_unscopable_actions():
         "ecs:DescribeTaskDefinition",
         "logs:DescribeLogGroups",
     }
-
-
-def test_outputs():
-    outputs = load_template(CI_PATH.read_text(encoding="utf-8"))["Outputs"]
-    assert set(outputs) == {"RepositoryUri", "DeployRoleArn", "CfnServiceRoleArn"}

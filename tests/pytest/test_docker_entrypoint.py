@@ -1,7 +1,6 @@
 """Fargate 入口脚本与镜像文件测试：用假 python 记录调用顺序，不依赖 docker 与 AWS"""
 
 import os
-import stat
 import subprocess
 from pathlib import Path
 
@@ -9,17 +8,16 @@ REPO_ROOT = Path(__file__).parent.parent.parent
 ENTRYPOINT = REPO_ROOT / "docker" / "entrypoint.sh"
 
 
-def _run(tmp_path, *, args=("fetch",), config_json='{"k": 1}', pull=0, main=0, push=0, existing=None):
+def _run(tmp_path, *, args=("fetch",), fetch_config=0, pull=0, main=0, push=0):
     app = tmp_path / "app"
     app.mkdir()
-    if existing is not None:
-        (app / "config.json").write_text(existing)
     log = tmp_path / "calls.log"
     fake = tmp_path / "fakepython"
     fake.write_text(
         "#!/bin/sh\n"
         f'echo "$*" >> "{log}"\n'
         'case "$2 $3" in\n'
+        f'  "src.state_sync fetch-config") exit {fetch_config};;\n'
         f'  "src.state_sync pull") exit {pull};;\n'
         f'  "src.state_sync push") exit {push};;\n'
         "esac\n"
@@ -30,8 +28,6 @@ def _run(tmp_path, *, args=("fetch",), config_json='{"k": 1}', pull=0, main=0, p
     )
     fake.chmod(0o755)
     env = {"PATH": os.environ["PATH"], "PYTHON": str(fake), "APP_DIR": str(app)}
-    if config_json is not None:
-        env["APP_CONFIG_JSON"] = config_json
     result = subprocess.run(
         ["bash", str(ENTRYPOINT), *args], env=env, capture_output=True, text=True, timeout=20
     )
@@ -39,10 +35,11 @@ def _run(tmp_path, *, args=("fetch",), config_json='{"k": 1}', pull=0, main=0, p
     return result, calls, app
 
 
-def test_pull_then_job_then_push(tmp_path):
+def test_fetch_config_then_pull_then_job_then_push(tmp_path):
     result, calls, _ = _run(tmp_path)
     assert result.returncode == 0
     assert calls == [
+        "-m src.state_sync fetch-config",
         "-m src.state_sync pull",
         "-m src.main fetch",
         "-m src.state_sync push",
@@ -54,28 +51,22 @@ def test_arguments_are_forwarded_to_main(tmp_path):
     assert "-m src.main push" in calls
 
 
-def test_config_json_is_written_with_private_mode(tmp_path):
-    _, _, app = _run(tmp_path, config_json='{"k": 1}')
-    config = app / "config.json"
-    assert config.read_text() == '{"k": 1}'
-    assert stat.S_IMODE(config.stat().st_mode) == 0o600
-
-
-def test_existing_config_is_kept_when_env_is_absent(tmp_path):
-    _, _, app = _run(tmp_path, config_json=None, existing='{"local": true}')
-    assert (app / "config.json").read_text() == '{"local": true}'
-
-
 def test_job_failure_still_pushes_and_keeps_exit_code(tmp_path):
     result, calls, _ = _run(tmp_path, main=3)
     assert result.returncode == 3
     assert calls[-1] == "-m src.state_sync push"
 
 
+def test_fetch_config_failure_aborts_before_pull_and_job(tmp_path):
+    result, calls, _ = _run(tmp_path, fetch_config=1)
+    assert result.returncode == 1
+    assert calls == ["-m src.state_sync fetch-config"]
+
+
 def test_pull_failure_aborts_before_the_job(tmp_path):
     result, calls, _ = _run(tmp_path, pull=1)
     assert result.returncode == 1
-    assert calls == ["-m src.state_sync pull"]
+    assert calls == ["-m src.state_sync fetch-config", "-m src.state_sync pull"]
 
 
 def test_push_failure_fails_a_successful_job(tmp_path):

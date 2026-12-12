@@ -48,12 +48,26 @@
 | 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → Lightsail worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 Lightsail;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
 | 仓库可见性与 main 保护 | ai-daily 保持公开并为 `main` 开启保护(必须走 PR,必选检查 `validate-preferences`);规则/偏好/源文件公开可见 | 公开仓库可免费开保护;原始请求保留在私有仓库 |
 | 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info`。回复的是 GitHub / HN 等非 RSS 板块推送并说"这个源别推了"时,issue 里 `sources` 为空,应用照常建 issue,由 agent 追问具体源名称或 RSS 地址 | 应用不再持有任何待确认的本地状态;来源反查只覆盖 RSS 条目,不在应用侧为非 RSS 板块加特例 |
-| 云端部署形态 | fetch/push 以一次性任务跑在复用的 Fargate 集群上(EventBridge Scheduler),反馈服务常驻在 Lightsail 实例 `curry`;状态放 S3,配置与密钥放 Secrets Manager | Fargate 本地盘是临时的,状态必须进 S3;Lightsail 机器可能被擦掉重建,所以机器上只放可重建的东西(代码、bootstrap 渲染的配置),游标镜像到 S3 |
+| 云端部署形态 | fetch/push 以一次性任务跑在复用的 Fargate 集群上(EventBridge Scheduler),反馈服务常驻在 Lightsail 实例 `curry`;状态放 S3（桶由管理员栈 `ai-daily-ci` 创建）;config.json 放私有 S3 `config/config.json`;Discord 凭据与 LLM key 放已有的 `common_secret` | Fargate 本地盘是临时的,状态必须进 S3;Lightsail 机器可能被擦掉重建,所以机器上只放可重建的东西(代码、bootstrap 渲染的配置),游标镜像到 S3;用户不想新建密钥;桶挪到管理员栈以便首次部署前就能放配置 |
+| 部署配置存放 | config.json 放私有 S3 对象（`config/config.json`），两个 Discord 凭据作为键加进已有的 `common_secret`（`aidaily_discord_webhook_url`、`aidaily_discord_bot_token`），不新建任何 Secrets Manager 密钥 | 用户不想新建密钥；CI 只需读一个 S3 对象而不必读整个共用密钥；状态桶挪到管理员栈以便首次部署前就能放配置 |
 | 调度来源 | 部署时由 `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 生成 Scheduler 资源 | push 靠 `push_cron` 判早晚报,调度与它错位会让早晚报互换;沿用 `_gen_units.py` 的"配置唯一来源"做法 |
 | 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
-| Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀、读三个密钥 | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
+| Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀（含 `config/config.json`）、读 `common_secret` | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
 
 ## 开发进度
+
+**2026-12-12**
+
+- 🚧 部署配置改放 S3、Discord 凭据改放 `common_secret`、状态桶挪到管理员栈
+  - `config.json`（不含凭据）放私有 S3 对象 `config/config.json`，`common_secret` 新增两个键 `aidaily_discord_webhook_url`、`aidaily_discord_bot_token`
+  - 状态桶从应用栈（`ai-daily-app`）挪到管理员栈（`ai-daily-ci`），应用栈改为引用参数 `StateBucketName`
+  - `src/state_sync.py` 新增 `CONFIG_KEY` 常量与 `fetch_config()` 函数及 CLI 子命令 `fetch-config`
+  - `docker/entrypoint.sh` 新增第一步 `fetch-config`（失败即终止）
+  - `scripts/pull_config.py` 重写：从 S3 拉 config.json，从 `common_secret` 取 bot token，`CONFIG_SECRET`/`ENV_SECRET` 参数改为 `--secret-id`
+  - `scripts/bootstrap-feedback.sh` 环境变量改用 `COMMON_SECRET`（默认 `common_secret`）
+  - `deploy/fargate/ci.yaml`：参数 `LlmSecretName` 改名为 `CommonSecretName`；新增 `StateBucket`；部署角色改为读 S3 config 对象（不读密钥值）；服务角色去掉 S3 `*` 语句
+  - `deploy/fargate/template.yaml`：去掉 `StateBucket` 资源；`ConfigSecretArn`/`EnvSecretArn`/`LlmSecretArn` 合并为 `CommonSecretArn`；容器只注入 `DISCORD_WEBHOOK_URL`（不再有 `APP_CONFIG_JSON`/`DISCORD_BOT_TOKEN`）；IAM 用户新增 `config/config.json` 只读权限
+  - `.github/workflows/deploy-fargate.yml`：从 S3 读 config.json（替代 Secrets Manager）；写入 `STATE_BUCKET_NAME` 环境变量；部署覆盖项改用 `StateBucketName`/`CommonSecretArn`；对值做格式校验防换行注入
 
 **2026-12-11**
 

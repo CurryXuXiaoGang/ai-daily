@@ -6,8 +6,8 @@
 |---|---|
 | fetch / push | ECS Fargate（复用集群与网络），EventBridge Scheduler 定时触发一次性任务 |
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻，运行用户 `aidaily` |
-| 状态 | S3 桶 `ai-daily-<账号ID>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` |
-| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`llm.secretId` 指向的密钥（本部署为已有的 `common_secret`） |
+| 状态 | S3 桶 `ai-daily-<账号ID>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json`、`config/config.json` |
+| 配置与密钥 | config.json 放私有 S3（`config/config.json`）；凭据放已有的 `common_secret`（键 `deepseekapikey`、`aidaily_discord_webhook_url`、`aidaily_discord_bot_token`） |
 
 > 下面的命令会修改共享的 AWS / GitHub 设置，逐条执行并核对输出。`<...>` 是需要你替换的值，不要把真实值提交进仓库。
 
@@ -15,9 +15,9 @@
 
 ### 1. 部署管理员栈 `ai-daily-ci`
 
-创建 ECR 仓库 `ai-daily`、GitHub 部署角色 `ai-daily-github-deploy`、CloudFormation 服务角色 `ai-daily-cfn-service`。前提：账号里已有 GitHub 的 OIDC 提供方 `token.actions.githubusercontent.com`。
+创建 S3 状态桶、ECR 仓库 `ai-daily`、GitHub 部署角色 `ai-daily-github-deploy`、CloudFormation 服务角色 `ai-daily-cfn-service`。前提：账号里已有 GitHub 的 OIDC 提供方 `token.actions.githubusercontent.com`。
 
-本部署把 LLM key 存放在已有的 JSON 密钥 `common_secret` 中（键 `deepseekapikey`）。如需使用其他密钥，用 `--parameter-overrides LlmSecretName=<名字>` 覆盖默认值 `common_secret`。
+本部署把 LLM key 存放在已有的 JSON 密钥 `common_secret` 中（键 `deepseekapikey`）。如需使用其他密钥，用 `--parameter-overrides CommonSecretName=<名字>` 覆盖默认值 `common_secret`。
 
 ```bash
 aws cloudformation deploy \
@@ -28,43 +28,39 @@ aws cloudformation describe-stacks --stack-name ai-daily-ci \
   --query 'Stacks[0].Outputs' --output table
 ```
 
-记下输出里的 `DeployRoleArn` 和 `CfnServiceRoleArn`。
+记下输出里的 `DeployRoleArn`、`CfnServiceRoleArn` 以及 **`StateBucketName`**（桶名格式 `ai-daily-<账号ID>-<区域>`）。
 
-### 2. 创建两个密钥
+### 2. 在 `common_secret` 里加两个 Discord 键
 
-LLM key 存放在已有的 JSON 密钥 `common_secret` 里，不需要另建密钥。
+LLM key 存放在已有的 JSON 密钥 `common_secret` 里（键 `deepseekapikey`），不需要另建密钥。
 
-- `ai-daily/config`：部署环境用的 `config.json`。从本机 `config.json` 复制成 `config.aws.json`（已被 `.gitignore`），修改：`llm.provider` 改为 `deepseek`；删掉 `llm.sso`、`llm.apiKeyCommand` 以及任何网关地址；加上以下字段，从已有的 JSON 密钥 `common_secret` 中读取 DeepSeek API key：
+在 AWS 控制台找到 `common_secret`，点击"编辑"，在已有键的基础上**添加**（不要整体覆盖）两个键：
 
-  ```json
-  "secretId": "common_secret",
-  "secretKey": "deepseekapikey",
-  "awsRegion": "<区域>"
-  ```
-
-  另外：`push.discord.enabled` 为 `true`、`push.log.enabled` 为 `false`；保留 `schedule` 与 `feedback`（含 `channel_id`、`allowed_user_id`、`intake`）。
-
-- `ai-daily/env`：JSON 对象 `env.aws.json`（已被 `.gitignore`）：
-
-  ```json
-  {
-    "DISCORD_WEBHOOK_URL": "<webhook 地址>",
-    "DISCORD_BOT_TOKEN": "<机器人 token>",
-    "STATE_BUCKET": "ai-daily-<账号ID>-<区域>",
-    "AWS_DEFAULT_REGION": "<区域>"
-  }
-  ```
-
-  不要放 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`（只是本机代理用）。
+- `aidaily_discord_webhook_url`：Discord 推送 Webhook URL
+- `aidaily_discord_bot_token`：Discord 机器人 token
 
 > **安全说明**：IAM 只能授权到整个密钥，无法限制到某个键。因此 Fargate 任务角色和 Lightsail 的 `aidaily` 用户都能读到 `common_secret` 里的所有键（不只是 `deepseekapikey`）。如需收紧权限，改用专用密钥并去掉 `secretKey`（此时 `SecretString` 应为纯文本 key）。
 
+### 3. 准备并上传 `config.json` 到 S3
+
+从本机 `config.json` 复制成 `config.aws.json`（已被 `.gitignore`），修改以下字段：
+
+- `llm.provider`：改为 `deepseek`
+- `llm.secretId`：设为 `common_secret`（`StateBucketName` 计算时读此字段）
+- `llm.secretKey`：设为 `deepseekapikey`
+- `llm.awsRegion`：设为 `<区域>`
+- 删掉 `llm.sso`、`llm.apiKeyCommand` 以及任何网关地址
+- `push.discord.enabled`：设为 `true`
+- `push.log.enabled`：设为 `false`
+- 保留 `schedule` 与 `feedback`（含 `channel_id`、`allowed_user_id`、`intake`）
+
+然后上传到状态桶：
+
 ```bash
-aws secretsmanager create-secret --name ai-daily/config --secret-string file://config.aws.json
-aws secretsmanager create-secret --name ai-daily/env --secret-string file://env.aws.json
+aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json
 ```
 
-### 3. 设置 GitHub Actions 变量
+### 4. 设置 GitHub Actions 变量
 
 ```bash
 gh variable set AWS_REGION --body "<区域>"
@@ -75,11 +71,11 @@ gh variable set TASK_SG_ID --body "<复用的任务安全组 ID>"
 gh variable set SUBNET_IDS --body "<子网ID1>,<子网ID2>"
 ```
 
-### 4. 首次部署（调度默认关闭）
+### 5. 首次部署（调度默认关闭）
 
-合并到 `main` 会触发 `deploy-fargate` 工作流：构建 ARM64 镜像推到 ECR，再创建栈 `ai-daily-app`。也可以手动触发：`gh workflow run deploy-fargate`。到 GitHub 的 Actions 页确认成功。
+合并到 `main` 会触发 `deploy-fargate` 工作流：从 S3 读取 `config/config.json`、读取 `llm.secretId` 确定 `CommonSecretArn`，构建 ARM64 镜像推到 ECR，再创建栈 `ai-daily-app`。也可以手动触发：`gh workflow run deploy-fargate`。到 GitHub 的 Actions 页确认成功。
 
-### 5. 手动验证（调度仍关闭）
+### 6. 手动验证（调度仍关闭）
 
 执行 `run-task` 的身份需要 `ecs:RunTask`，以及对执行角色和任务角色（栈 `ai-daily-app` 创建的两个 `ai-daily-app-*` 角色）的 `iam:PassRole`。
 
@@ -89,7 +85,7 @@ aws ecs run-task --cluster "$CLUSTER_NAME" --launch-type FARGATE --task-definiti
   --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}" \
   --overrides '{"containerOverrides":[{"name":"app","command":["fetch"]}]}'
 aws logs tail /ecs/ai-daily --follow
-aws s3 ls s3://ai-daily-<账号ID>-<区域>/news-data/
+aws s3 ls s3://<StateBucketName>/news-data/
 ```
 
 确认日志里 fetch 正常结束、S3 出现 `fetch-*.json`；再把 `command` 换成 `["push"]` 跑一次，确认 Discord 收到推送。记录任务耗时：
@@ -99,7 +95,7 @@ aws ecs describe-tasks --cluster "$CLUSTER_NAME" --tasks <task-arn> \
   --query 'tasks[0].[startedAt,stoppedAt,stopCode,containers[0].exitCode]'
 ```
 
-### 6. 打开调度
+### 7. 打开调度
 
 ```bash
 gh workflow run deploy-fargate -f schedules_enabled=true
@@ -134,7 +130,7 @@ gh workflow run deploy-fargate -f schedules_enabled=true
    sudo bash bootstrap-feedback.sh
    ```
 
-   脚本会通过 `curl | sh` 安装 `uv`。它只动 `dnews-*` 单元、`/opt/ai-daily` 和用户 `aidaily`。
+   脚本从 S3 下载 `config/config.json` 并从 `common_secret` 取 `aidaily_discord_bot_token`，生成 `config.json` 和 `.env`（权限 600）。它只动 `dnews-*` 单元、`/opt/ai-daily` 和用户 `aidaily`。
 
 4. 验证：
 
@@ -147,18 +143,19 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
 ## 三、日常运维
 
-- **改调度**（`schedule`）：更新 `config.aws.json`，`aws secretsmanager put-secret-value --secret-id ai-daily/config --secret-string file://config.aws.json`，再 `gh workflow run deploy-fargate`（调度由部署时渲染，改了必须重新部署）。
-- **改其他配置**：同上更新密钥；Fargate 下一次任务自动生效；Lightsail 上重新拉取并重启：
+- **改调度**（`schedule`）：更新 `config.aws.json`，重新上传到 S3：`aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json`，再 `gh workflow run deploy-fargate`（调度由部署时渲染，改了必须重新部署）。
+- **改其他配置**：同上更新 S3 对象；Fargate 下一次任务自动拉取生效；Lightsail 上重新拉取并重启：
 
   ```bash
   sudo -u aidaily -H /home/aidaily/.local/bin/uv run --project /opt/ai-daily \
-    python /opt/ai-daily/scripts/pull_config.py --config-secret ai-daily/config \
-    --env-secret ai-daily/env --project-dir /opt/ai-daily \
+    python /opt/ai-daily/scripts/pull_config.py --secret-id common_secret \
+    --project-dir /opt/ai-daily \
     --region <区域>
   sudo systemctl restart dnews-feedback.service
   ```
 
-- **轮换 LLM 密钥**：在 `common_secret` 中更新 `deepseekapikey` 的值，下一次任务自动用上。若使用专用纯文本密钥，直接 `aws secretsmanager put-secret-value --secret-id <secret-name> --secret-string "<新 key>"`。
+- **轮换 LLM 密钥**：在 `common_secret` 中更新 `deepseekapikey` 的值，下一次任务自动用上。
+- **轮换 Discord 凭据**：在 `common_secret` 中更新 `aidaily_discord_webhook_url` 或 `aidaily_discord_bot_token`，重新拉取配置并重启。
 - **查看 Fargate 日志**：`aws logs tail /ecs/ai-daily --follow`。
 - **Lightsail 同步**：`systemctl list-timers dnews-feedback-sync.timer`；`journalctl --namespace=dnews -u dnews-feedback-sync.service -n 50`。
 
@@ -166,8 +163,10 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
 | 现象 | 排查 |
 |---|---|
+| 任务启动即失败，日志里是"拉取配置失败" | 确认 `s3://<StateBucketName>/config/config.json` 存在；任务角色对桶的 `s3:GetObject` 权限 |
 | 任务启动即失败，日志里是"拉取状态失败" | 任务角色对桶的权限、`STATE_BUCKET` 是否注入、S3 是否可达；入口脚本为避免重复推送会终止任务 |
 | 早报晚报互换 | `config.json` 的 `schedule` 与已部署调度不一致：重新部署；确认 `timezone_hours` |
 | 反馈服务回复"来源为空" | Lightsail 上 `news-data/fetch-*.json` 是否同步下来（看同步定时器日志） |
-| 重启后漏了消息 | 检查 `s3://<桶>/feedback/cursor.json` 是否存在、`aidaily` 对 `feedback/*` 的权限 |
+| 重启后漏了消息 | 检查 `s3://<StateBucketName>/feedback/cursor.json` 是否存在、`aidaily` 对 `feedback/*` 的权限 |
 | 工作流在 `cloudformation deploy` 失败 | 先看栈事件：`aws cloudformation describe-stack-events --stack-name ai-daily-app --max-items 10` |
+| 工作流在读 config.json 时失败 | 确认 `s3://<StateBucketName>/config/config.json` 存在且含 `llm.secretId`；部署角色对该对象有 `s3:GetObject` |

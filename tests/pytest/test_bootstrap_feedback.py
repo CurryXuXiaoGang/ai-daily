@@ -47,12 +47,11 @@ def test_dry_run_prints_every_step_and_changes_nothing(tmp_path):
 def test_dry_run_honours_overrides():
     result = _dry_run(
         APP_USER="someone-else-nouser",
-        CONFIG_SECRET="x/config",
-        ENV_SECRET="x/env",
+        COMMON_SECRET="my-common-secret",
         AWS_DEFAULT_REGION="eu-west-1",
     )
     assert "someone-else-nouser" in result.stdout
-    assert "x/config" in result.stdout and "x/env" in result.stdout
+    assert "my-common-secret" in result.stdout
     assert "eu-west-1" in result.stdout
 
 

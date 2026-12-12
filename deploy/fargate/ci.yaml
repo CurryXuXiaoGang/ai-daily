@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: ai-daily-ci — ECR 仓库、GitHub Actions 部署角色、CloudFormation 服务角色（管理员一次性部署）
+Description: ai-daily-ci — S3 状态桶、ECR 仓库、GitHub Actions 部署角色、CloudFormation 服务角色（管理员一次性部署）
 
 Parameters:
   GitHubRepo:
@@ -8,11 +8,34 @@ Parameters:
   AppStackName:
     Type: String
     Default: ai-daily-app
-  LlmSecretName:
+  CommonSecretName:
     Type: String
     Default: common_secret
+    Description: 含 deepseekapikey 与两个 Discord 键的 JSON 密钥名（DeployRole 只能 DescribeSecret，不能读值）
 
 Resources:
+  StateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub ai-daily-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-news-data
+            Status: Enabled
+            Prefix: news-data/
+            ExpirationInDays: 8
+
   Repository:
     Type: AWS::ECR::Repository
     Properties:
@@ -38,12 +61,6 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: StateBucket
-                Effect: Allow
-                Action: s3:*
-                Resource:
-                  - !Sub arn:aws:s3:::ai-daily-${AWS::AccountId}-${AWS::Region}
-                  - !Sub arn:aws:s3:::ai-daily-${AWS::AccountId}-${AWS::Region}/*
               - Sid: LogGroup
                 Effect: Allow
                 Action:
@@ -183,16 +200,15 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PassedToService: cloudformation.amazonaws.com
-              - Sid: ReadConfigSecret
+              - Sid: ReadDeployConfig
                 Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:ai-daily/config-*
+                Action: s3:GetObject
+                Resource: !Sub "${StateBucket.Arn}/config/config.json"
               - Sid: ResolveSecretArns
                 Effect: Allow
                 Action: secretsmanager:DescribeSecret
                 Resource:
-                  - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:ai-daily/*
-                  - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${LlmSecretName}-*
+                  - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${CommonSecretName}-*
 
 Outputs:
   RepositoryUri:
@@ -201,3 +217,5 @@ Outputs:
     Value: !GetAtt DeployRole.Arn
   CfnServiceRoleArn:
     Value: !GetAtt CfnServiceRole.Arn
+  StateBucketName:
+    Value: !Ref StateBucket

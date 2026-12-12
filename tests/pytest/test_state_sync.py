@@ -1,6 +1,7 @@
 """S3 状态同步测试：全部用内存桩，无网络、无真实 AWS"""
 
 import json
+import stat
 
 import pytest
 
@@ -9,6 +10,7 @@ from tests.pytest.s3_fake import FakeS3
 
 BUCKET = "bkt"
 CURSOR = "feedback/cursor.json"
+CONFIG_KEY = "config/config.json"
 
 
 class TestStateBucket:
@@ -166,6 +168,66 @@ class TestCursor:
         s3 = FakeS3({CURSOR: b"x"})
         assert state_sync.restore_cursor(tmp_path / "c.json", client=s3) is False
         assert s3.get_calls == []
+
+
+class TestFetchConfig:
+    def test_success_writes_file_with_600_permissions(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("STATE_BUCKET", BUCKET)
+        s3 = FakeS3({CONFIG_KEY: b'{"feeds": []}'})
+        monkeypatch.setattr(state_sync, "_client", lambda **kw: s3)
+        dest = tmp_path / "config.json"
+        assert state_sync.fetch_config(str(dest), client=s3) is True
+        assert dest.read_text() == '{"feeds": []}'
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+
+    def test_missing_object_raises_runtime_error_and_no_file(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("STATE_BUCKET", BUCKET)
+        s3 = FakeS3()
+        dest = tmp_path / "config.json"
+        with pytest.raises(RuntimeError, match="config/config.json"):
+            state_sync.fetch_config(str(dest), client=s3)
+        assert not dest.exists()
+
+    def test_non_object_json_raises_runtime_error(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("STATE_BUCKET", BUCKET)
+        s3 = FakeS3({CONFIG_KEY: b"[1, 2, 3]"})
+        dest = tmp_path / "config.json"
+        with pytest.raises(RuntimeError):
+            state_sync.fetch_config(str(dest), client=s3)
+        assert not dest.exists()
+
+    def test_no_bucket_returns_false_without_touching_s3(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("STATE_BUCKET", raising=False)
+        s3 = FakeS3({CONFIG_KEY: b"{}"})
+        dest = tmp_path / "config.json"
+        assert state_sync.fetch_config(str(dest), client=s3) is False
+        assert not dest.exists()
+        assert s3.get_calls == []
+
+    def test_no_bucket_does_not_create_client(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("STATE_BUCKET", raising=False)
+        monkeypatch.setattr(state_sync, "_client", lambda **kw: pytest.fail("不应创建 S3 客户端"))
+        assert state_sync.fetch_config(str(tmp_path / "config.json")) is False
+
+
+class TestFetchConfigCli:
+    def test_success(self, tmp_path, monkeypatch, capsys):
+        s3 = FakeS3({CONFIG_KEY: b'{"feeds": []}'})
+        monkeypatch.setenv("STATE_BUCKET", BUCKET)
+        monkeypatch.setattr(state_sync, "_client", lambda **kw: s3)
+        assert state_sync.main(["fetch-config", "--out", str(tmp_path / "config.json")]) == 0
+
+    def test_failure_returns_one_and_reports_on_stderr(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("STATE_BUCKET", BUCKET)
+        monkeypatch.setattr(state_sync, "_client", lambda **kw: FakeS3())
+        assert state_sync.main(["fetch-config", "--out", str(tmp_path / "config.json")]) == 1
+        assert capsys.readouterr().err != ""
+
+    def test_no_bucket_skips_without_touching_aws(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delenv("STATE_BUCKET", raising=False)
+        monkeypatch.setattr(state_sync, "_client", lambda **kw: pytest.fail("不应创建 S3 客户端"))
+        assert state_sync.main(["fetch-config", "--out", str(tmp_path / "config.json")]) == 0
+        assert "STATE_BUCKET" in capsys.readouterr().out
 
 
 class TestCli:
