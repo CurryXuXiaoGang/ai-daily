@@ -134,6 +134,10 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
    脚本从 S3 下载 `config/config.json` 并从 `common_secret` 取 `aidaily_discord_bot_token`，生成 `config.json` 和 `.env`（权限 600）。它只动 `dnews-*` 单元、`/opt/ai-daily` 和用户 `aidaily`。
 
+   - 用有 sudo 权限的登录用户（如 `ubuntu`）运行，不要切到 `aidaily`；脚本不依赖当前目录，放在 `/tmp` 里跑即可，**不要放进 `/opt/ai-daily`**（该目录非空时 `git clone` 会失败）。
+   - 首次运行会让 uv 下载 Python 3.12（仓库根目录的 `.python-version` 固定了版本，与 Fargate 镜像一致）。Ubuntu 22.04 的系统 Python 是 3.10，不满足 `>=3.12`；不固定版本时 uv 可能选到还没有预编译包的新版本，`aiohttp` 就会因缺少 C 编译器（`cc`）而编译失败。
+   - 跑完后仓库已克隆到 `/opt/ai-daily`，里面带着这个脚本，**以后重跑用 `sudo bash /opt/ai-daily/scripts/bootstrap-feedback.sh`**，不必再下载；`/tmp` 里的那份可以删掉。
+
 4. 验证：
 
    ```bash
@@ -141,7 +145,9 @@ gh workflow run deploy-fargate -f schedules_enabled=true
    journalctl --namespace=dnews -u dnews-feedback.service -f
    ```
 
-**机器被擦掉或换新机器**：重复第 2、3 步即可（bootstrap 幂等）。旧机器上的密钥作废：`aws iam delete-access-key --user-name aidaily --access-key-id <旧 ID>`。
+**重跑 bootstrap**（改了 config 之外的东西、想重建单元时）：`sudo bash /opt/ai-daily/scripts/bootstrap-feedback.sh`，幂等。
+
+**机器被擦掉或换新机器**：重复第 2、3 步即可（全新机器上还没有 `/opt/ai-daily`，要先用 `curl` 下载脚本）。旧机器上的密钥作废：`aws iam delete-access-key --user-name aidaily --access-key-id <旧 ID>`。
 
 ## 三、日常运维
 

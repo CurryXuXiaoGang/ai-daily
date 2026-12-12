@@ -62,7 +62,12 @@
 - ✅ Fargate 部分已上线并验证（OIDC 修复后首次部署成功，应用栈 `ai-daily-app` 就绪）
   - 手动 `run-task`：fetch 约 4 分钟（372 个订阅源，抓到 18 条并评分，状态同步到 S3）、push 约 2 分钟（发出完整早报到 Discord），两次退出码 0
   - 调度已用 `workflow_dispatch -f schedules_enabled=true` 打开：fetch 每 60 分钟，早报 08:00、晚报 17:00（UTC+8）
-  - 待办：Lightsail 上的反馈服务（bootstrap 与验收）；观察几次定时运行；抓取失败的约 10 个源（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）待判断是否比本机更差
+  - 待办：观察几次定时运行；抓取失败的约 10 个源（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）待判断是否比本机更差
+- ✅ Lightsail 反馈服务已上线并验证（实例 `curry`，Ubuntu 22.04，用户 `aidaily`）
+  - `bootstrap-feedback.sh` 跑通：`dnews-feedback.service` 常驻、已连上 Discord Gateway、读到 AWS 凭证；`dnews-feedback-sync.timer` 启用，首次同步拉到 1 个 fetch 文件、`git pull` 无更新；在推送频道发请求后收到 issue 回执
+  - 首次运行在步骤 6（`uv sync`）失败：`aiohttp` 要从源码编译，服务器没有 C 编译器（`No such file or directory: 'cc'`）。Ubuntu 22.04 系统 Python 是 3.10，不满足 `>=3.12`，uv 自己下载了 Python，而仓库没固定版本，选到的版本没有预编译包。修复：新增 `.python-version`（`3.12`，与 Dockerfile 和 CI 一致）；`uv --project` 会从项目目录往上找该文件，bootstrap、systemd 单元里的 `uv run --project` 都生效。未在全新机器上重测
+  - `dnews-feedback.service` 没设 `PYTHONUNBUFFERED`，机器人的 `print`（"已连接"、分类/处理失败等）在 journald 里是块缓冲，排查"没回执"时看不到。模板新增 `Environment=PYTHONUNBUFFERED=1`，并补测试；已上线的机器需重跑 bootstrap（或手动加 drop-in）才生效
+  - 运维手册补充：用有 sudo 的登录用户在任意目录运行脚本（不要放进 `/opt/ai-daily`，非空目录会让 `git clone` 失败）；以后重跑用 `/opt/ai-daily/scripts/bootstrap-feedback.sh`
 - 🔧 首次部署（`deploy-fargate`）在 `configure-aws-credentials` 一步被拒：`Not authorized to perform sts:AssumeRoleWithWebIdentity`
   - 根因：该账号的仓库启用了 immutable subject（`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` 返回 `use_immutable_subject: true`），令牌 `sub` 形如 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，而部署角色的信任条件写的是不带 ID 的旧格式；已有的 `mysecretary-github-deploy` 角色一直用带 ID 的格式，这是对照证据
   - 修复：管理员栈参数 `GitHubRepo` 改为 `GitHubSubjectPrefix`（默认带 ID 的前缀），信任条件引用它；测试断言默认值必须是带 ID 的格式；运维手册与排错表同步
