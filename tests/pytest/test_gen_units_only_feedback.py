@@ -59,6 +59,13 @@ def test_feedback_service_restores_cursor_before_starting(tmp_path, monkeypatch)
     assert "User=aidaily" in text and "{{" not in text
 
 
+def test_feedback_service_stdout_is_unbuffered(tmp_path, monkeypatch):
+    _, out = _render(tmp_path, monkeypatch, {"feedback": {"enabled": True}})
+    text = (out / "dnews-feedback.service").read_text()
+    # 常驻进程输出到 journald 时 print 是块缓冲，不设这个变量就看不到机器人的日志
+    assert "Environment=PYTHONUNBUFFERED=1" in text
+
+
 def test_sync_service_runs_as_the_app_user_and_restarts_via_flag(tmp_path, monkeypatch):
     _, out = _render(tmp_path, monkeypatch, {"feedback": {"enabled": True}})
     text = (out / "dnews-feedback-sync.service").read_text()
