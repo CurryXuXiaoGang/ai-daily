@@ -1,6 +1,6 @@
 # Fargate 部署设计（fetch / push 上 Fargate，反馈服务上 Lightsail）
 
-日期：2026-12-11　状态：Fargate 部分已上线并验证（2026-12-12），Lightsail 反馈服务待上线与验收
+日期：2026-12-11　状态：已上线并验证（2026-12-12：Fargate fetch/push 与 Lightsail 反馈服务均完成验收）
 
 ## 1. 目标与范围
 

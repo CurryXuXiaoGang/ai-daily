@@ -2,6 +2,8 @@
 
 当前待办
 
+- [ ] 观察 Fargate 定时任务的几次运行（fetch 每 60 分钟，早报 08:00、晚报 17:00，UTC+8），确认无遗漏、无重复推送
+- [ ] 判断 fetch 失败的约 10 个源是否比本机更差（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）
 - [ ] 优化提示词： 推送格式；参考链接去除非官方信息； insights 不够深度
 - [ ] 日志系统，保存到文件，push和fetch分开，
 - [ ] 早报内容格式优化：参考appso / xiaohu / ai gap
@@ -62,7 +64,7 @@
 - ✅ Fargate 部分已上线并验证（OIDC 修复后首次部署成功，应用栈 `ai-daily-app` 就绪）
   - 手动 `run-task`：fetch 约 4 分钟（372 个订阅源，抓到 18 条并评分，状态同步到 S3）、push 约 2 分钟（发出完整早报到 Discord），两次退出码 0
   - 调度已用 `workflow_dispatch -f schedules_enabled=true` 打开：fetch 每 60 分钟，早报 08:00、晚报 17:00（UTC+8）
-  - 待办：观察几次定时运行；抓取失败的约 10 个源（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）待判断是否比本机更差
+  - 遗留：观察几次定时运行、抓取失败的约 10 个源是否比本机更差，已移到顶部 TODO
 - ✅ Lightsail 反馈服务已上线并验证（实例 `curry`，Ubuntu 22.04，用户 `aidaily`）
   - `bootstrap-feedback.sh` 跑通：`dnews-feedback.service` 常驻、已连上 Discord Gateway、读到 AWS 凭证；`dnews-feedback-sync.timer` 启用，首次同步拉到 1 个 fetch 文件、`git pull` 无更新；在推送频道发请求后收到 issue 回执
   - 首次运行在步骤 6（`uv sync`）失败：`aiohttp` 要从源码编译，服务器没有 C 编译器（`No such file or directory: 'cc'`）。Ubuntu 22.04 系统 Python 是 3.10，不满足 `>=3.12`，uv 自己下载了 Python，而仓库没固定版本，选到的版本没有预编译包。修复：新增 `.python-version`（`3.12`，与 Dockerfile 和 CI 一致）；`uv --project` 会从项目目录往上找该文件，bootstrap、systemd 单元里的 `uv run --project` 都生效。未在全新机器上重测

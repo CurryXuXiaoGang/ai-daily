@@ -1,5 +1,7 @@
 # Fargate 部署 Implementation Plan
 
+> **状态：已完成并归档（2026-12-12）。** 复选框执行时没有逐项勾选，实际进度与验收结果见 [`docs/plan.md`](../../plan.md) 的 2026-12-12 开发进度；此文档只作实施过程的记录，不再更新。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 fetch / push 部署成 Fargate 上的定时一次性任务（状态放 S3），反馈服务常驻在 Lightsail 实例 `curry` 上（可被擦掉重建），合并到 `main` 后自动构建并部署。
