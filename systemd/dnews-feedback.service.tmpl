@@ -9,6 +9,7 @@ User={{USER}}
 Group={{GROUP}}
 WorkingDirectory={{PROJECT_DIR}}
 EnvironmentFile={{PROJECT_DIR}}/.env
+Environment=PYTHONUNBUFFERED=1
 ExecStartPre=-{{UV_BIN}} run --project {{PROJECT_DIR}} python -m src.state_sync restore-cursor
 ExecStart={{UV_BIN}} run --project {{PROJECT_DIR}} python -m src.main feedback
 Restart=always
