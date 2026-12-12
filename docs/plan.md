@@ -33,7 +33,8 @@
 | RSS延迟防护 | fetch_lookback_minutes | 防止RSS延迟导致漏读 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
 | LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
-| 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取纯文本 key；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
+| 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取 key（纯文本，或配合 `llm.secretKey` 取 JSON 密钥里的指定键）；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
+| LLM 密钥来源（本部署） | 沿用已有的 JSON 密钥 `common_secret`，新增 `llm.secretKey`（值 `deepseekapikey`），避免再维护一份专用密钥 | IAM 只能授权到整个密钥，任务角色与 `aidaily` 用户可读 `common_secret` 的所有键；如需收紧，改用专用密钥并去掉 `secretKey` |
 | 推送定时器时区 | `_gen_units.py` 把 `schedule.timezone_hours` 渲染进 `OnCalendar`（`Etc/GMT-N` / `UTC`），省略时不加后缀 | 应用按 `timezone_hours` 解释 `push_cron`，而 systemd 默认按服务器系统时区触发（AWS 默认 UTC），两处不一致会让早/晚报互换；让 `config.json` 成为唯一来源，不要求改服务器时区 |
 | 日志推送平台 | 新增 `push.log`，打印标题+正文到 stdout | 本机连不上飞书/Discord 时无需外部渠道即可看到推送结果；systemd 下自动进 journald；走现有平台工厂，无需改调用方 |
 | 代理拦截 HTTPS 时的 TLS | 不改代码，导出系统钥匙串为 PEM 并设 `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` | 网络拦截 HTTPS 且 python.org 版 Python 无系统 CA；`truststore` 需在 import aiohttp 前注入，侵入启动顺序，且仅本地环境需要，不值得进生产依赖 |
@@ -57,6 +58,7 @@
 **2026-12-11**
 
 - 🚧 云端部署(Fargate + Lightsail)代码与文档已实现,待上线与验收
+  - LLM 密钥来源：改用已有 JSON 密钥 `common_secret`（键 `deepseekapikey`），新增 `llm.secretKey` 配置项；`ci.yaml` 管理员栈新增参数 `LlmSecretName`（默认 `common_secret`），部署工作流从 config 读取 `llm.secretId` 并传给 `LlmSecretArn`，不再硬编码 `ai-daily/llm-key`
   - fetch/push:Dockerfile + 入口脚本(拉状态、跑任务、回传状态)、`src/state_sync.py`(S3 同步,`STATE_BUCKET` 未设置时为 no-op)、`scripts/_gen_schedule.py`(调度从 `config.json` 渲染)、`deploy/fargate/template.yaml`(应用栈)与 `ci.yaml`(管理员栈)、`deploy-fargate.yml`(合并后部署)
   - 反馈服务:游标镜像到 S3、`dnews-feedback-sync.timer`(每 10 分钟同步 fetch 文件与 `git pull`)、`scripts/bootstrap-feedback.sh`(幂等,机器可擦掉重建)
   - 设计见 [`docs/superpowers/specs/2026-12-11-fargate-deployment-design.md`](superpowers/specs/2026-12-11-fargate-deployment-design.md),计划见 [`docs/superpowers/plans/2026-12-11-fargate-deployment.md`](superpowers/plans/2026-12-11-fargate-deployment.md),运维手册见 [`deploy/fargate/README.md`](../deploy/fargate/README.md)

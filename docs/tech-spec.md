@@ -218,7 +218,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 凭证获取：`llm.sso` 为 true 时，`call_llm` 每次调用前执行 `llm.apiKeyCommand` 并以 stdout 作为 Bearer token，不缓存——token 会过期，由命令自己负责刷新。缺少 `apiKeyCommand` 抛 `ValueError`，命令非零退出或无输出抛 `RuntimeError`（带 stderr）。命令本身属于本机配置，只写在已 gitignore 的 `config.json`。
 
-`sso` 为 false 且配置了 `llm.secretId` 时（AWS 部署），从 Secrets Manager 读取该密钥的 `SecretString`（仅支持纯文本）作为 key；区域取 `llm.awsRegion`，缺省取 `AWS_REGION`；认证走 boto3 默认凭证链（EC2 实例角色等，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue`。`_fetch_secret` 在线程里执行 boto3 同步调用，按 `(secretId, region)` 在进程内缓存并加锁，并发首次调用也只请求一次——fetch/push 是一次性进程，密钥轮换后下次运行自然生效，`loop` 模式需重启。取不到、空值或二进制密钥抛 `RuntimeError`（带 secretId，不含密钥值）。
+`sso` 为 false 且配置了 `llm.secretId` 时（AWS 部署），从 Secrets Manager 读取该密钥作为 key；区域取 `llm.awsRegion`，缺省取 `AWS_REGION`；认证走 boto3 默认凭证链（EC2 实例角色等，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue`。支持两种模式：未配 `llm.secretKey` 时把 `SecretString` 当纯文本使用（strip 后即为 key）；配了 `llm.secretKey` 时把 `SecretString` 解析为 JSON 对象，取该键的值（必须是非空字符串，strip 后返回），适合已有多键 JSON 密钥的场景。`_fetch_secret` 在线程里执行 boto3 同步调用，按 `(secretId, region, json_key)` 在进程内缓存并加锁，并发首次调用也只请求一次——同一密钥的两个不同键各有独立缓存条目；fetch/push 是一次性进程，密钥轮换后下次运行自然生效，`loop` 模式需重启。取不到、`SecretString` 为空抛 `RuntimeError`（带 secretId，不含密钥值）；JSON 解析失败有四种不同错误：不是合法 JSON、不是 JSON 对象、缺少指定键、该键值不是非空字符串。
 
 两者都没开时读 `apiKeyName` 指向的环境变量（本地模式，通常来自 `.env`）。优先级：`sso` > `secretId` > 环境变量；"本地还是 AWS"只由各环境自己的 `config.json` 里有没有 `secretId` 决定，不做自动探测。仅 LLM key 走 Secrets Manager，webhook / GitHub token 仍在 `.env`。
 
@@ -256,7 +256,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 | fetch / push | ECS Fargate（复用已有集群与网络），EventBridge Scheduler 触发一次性任务 | 镜像由 `Dockerfile` 构建；`docker/entrypoint.sh` 写配置、拉状态、跑任务、回传状态，保留任务退出码 |
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻 `dnews-feedback.service`，运行用户 `aidaily` | 机器可被擦掉重建，`scripts/bootstrap-feedback.sh` 幂等 |
 | 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
-| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`ai-daily/llm-key` | 镜像不含 `config.json` 与 `.env` |
+| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`llm.secretId` 指向的密钥（本部署为 `common_secret` 的 `deepseekapikey` 键） | 镜像不含 `config.json` 与 `.env` |
 | 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC |
 | 部署 | 合并到 `main` 后 GitHub Actions（OIDC）构建 ARM64 镜像并部署 `ai-daily-app` 栈 | 管理员栈 `ai-daily-ci` 一次性部署；部署角色不含 IAM 管理权限 |
 

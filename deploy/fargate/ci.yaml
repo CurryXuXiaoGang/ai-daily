@@ -8,6 +8,9 @@ Parameters:
   AppStackName:
     Type: String
     Default: ai-daily-app
+  LlmSecretName:
+    Type: String
+    Default: common_secret
 
 Resources:
   Repository:
@@ -187,7 +190,9 @@ Resources:
               - Sid: ResolveSecretArns
                 Effect: Allow
                 Action: secretsmanager:DescribeSecret
-                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:ai-daily/*
+                Resource:
+                  - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:ai-daily/*
+                  - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${LlmSecretName}-*
 
 Outputs:
   RepositoryUri:

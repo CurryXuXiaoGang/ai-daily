@@ -84,6 +84,23 @@ def test_deploy_hardcodes_no_account_or_network_identifiers():
     assert not re.search(r"\bsg-[0-9a-f]{8}", text)
 
 
+def test_llm_secret_comes_from_config_not_hardcoded():
+    text = DEPLOY.read_text(encoding="utf-8")
+    assert "ai-daily/llm-key" not in text
+    assert 'LlmSecretArn=$(secret_arn "$LLM_SECRET_ID")' in text
+
+
+def test_llm_secret_id_extracted_before_config_deleted():
+    text = DEPLOY.read_text(encoding="utf-8")
+    llm_id_pos = text.find("LLM_SECRET_ID")
+    rm_pos = text.find('rm -f "$RUNNER_TEMP/config.json"')
+    assert llm_id_pos != -1, "LLM_SECRET_ID not found in workflow"
+    assert rm_pos != -1, "config.json cleanup not found in workflow"
+    assert llm_id_pos < rm_pos
+    # config.json still cleaned up
+    assert 'rm -f "$RUNNER_TEMP/config.json"' in text
+
+
 def test_docker_build_checks_pull_requests_without_publishing():
     workflow = _load(BUILD)
     paths = set(_triggers(workflow)["pull_request"]["paths"])

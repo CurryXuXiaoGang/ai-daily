@@ -30,6 +30,12 @@ def _wildcard_actions(statements):
     return {a for s in statements if "*" in _as_list(s["Resource"]) for a in _as_list(s["Action"])}
 
 
+def test_parameters():
+    params = load_template(CI_PATH.read_text(encoding="utf-8"))["Parameters"]
+    assert set(params) == {"GitHubRepo", "AppStackName", "LlmSecretName"}
+    assert params["LlmSecretName"]["Default"] == "common_secret"
+
+
 def test_resources():
     assert set(_resources()) == {"Repository", "CfnServiceRole", "DeployRole"}
 
@@ -76,8 +82,14 @@ def test_deploy_role_reads_only_the_config_secret_value():
     statements = list(_statements(_resources()["DeployRole"]))
     (reading,) = [s for s in statements if s["Action"] == "secretsmanager:GetSecretValue"]
     assert "secret:ai-daily/config-*" in json.dumps(reading["Resource"])
+    # deploy role must NOT be able to read common_secret value (GetSecretValue only for ai-daily/config-*)
+    assert "common_secret" not in json.dumps(reading["Resource"])
     (describing,) = [s for s in statements if s["Action"] == "secretsmanager:DescribeSecret"]
-    assert "secret:ai-daily/*" in json.dumps(describing["Resource"])
+    resources = describing["Resource"]
+    assert isinstance(resources, list) and len(resources) == 2
+    resources_text = json.dumps(resources)
+    assert "secret:ai-daily/*" in resources_text
+    assert "LlmSecretName" in resources_text
 
 
 def test_deploy_role_can_only_touch_the_app_stack():

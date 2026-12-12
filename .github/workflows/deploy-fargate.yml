@@ -1,7 +1,7 @@
 name: deploy-fargate
 
 # 合并到 main 后构建镜像并部署应用栈。
-# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、三个密钥、GitHub 变量）。
+# 首次上线前必须先完成 deploy/fargate/README.md 里的一次性准备（管理员栈、两个密钥、GitHub 变量）。
 on:
   push:
     branches: [main]
@@ -60,6 +60,7 @@ jobs:
             --config "$RUNNER_TEMP/config.json" \
             --template deploy/fargate/template.yaml \
             --output "$RUNNER_TEMP/template.yaml"
+          python3 -c "import json,sys,os; d=json.load(open(sys.argv[1])); v=d.get('llm',{}).get('secretId',''); (sys.stderr.write('ai-daily/config 里缺少 llm.secretId\n') or sys.exit(1)) if not v else open(os.environ['GITHUB_ENV'],'a').write('LLM_SECRET_ID='+v+'\n')" "$RUNNER_TEMP/config.json"
           rm -f "$RUNNER_TEMP/config.json"
 
       - name: 部署应用栈
@@ -80,7 +81,7 @@ jobs:
             "SubnetIds=$SUBNET_IDS"
             "ConfigSecretArn=$(secret_arn ai-daily/config)"
             "EnvSecretArn=$(secret_arn ai-daily/env)"
-            "LlmSecretArn=$(secret_arn ai-daily/llm-key)"
+            "LlmSecretArn=$(secret_arn "$LLM_SECRET_ID")"
           )
           if [[ -n "$SCHEDULES_INPUT" && "$SCHEDULES_INPUT" != "keep" ]]; then
             OVERRIDES+=("SchedulesEnabled=$SCHEDULES_INPUT")

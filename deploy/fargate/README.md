@@ -7,7 +7,7 @@
 | fetch / push | ECS Fargate（复用集群与网络），EventBridge Scheduler 定时触发一次性任务 |
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻，运行用户 `aidaily` |
 | 状态 | S3 桶 `ai-daily-<账号ID>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` |
-| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`ai-daily/llm-key` |
+| 配置与密钥 | Secrets Manager：`ai-daily/config`、`ai-daily/env`、`llm.secretId` 指向的密钥（本部署为已有的 `common_secret`） |
 
 > 下面的命令会修改共享的 AWS / GitHub 设置，逐条执行并核对输出。`<...>` 是需要你替换的值，不要把真实值提交进仓库。
 
@@ -16,6 +16,8 @@
 ### 1. 部署管理员栈 `ai-daily-ci`
 
 创建 ECR 仓库 `ai-daily`、GitHub 部署角色 `ai-daily-github-deploy`、CloudFormation 服务角色 `ai-daily-cfn-service`。前提：账号里已有 GitHub 的 OIDC 提供方 `token.actions.githubusercontent.com`。
+
+本部署把 LLM key 存放在已有的 JSON 密钥 `common_secret` 中（键 `deepseekapikey`）。如需使用其他密钥，用 `--parameter-overrides LlmSecretName=<名字>` 覆盖默认值 `common_secret`。
 
 ```bash
 aws cloudformation deploy \
@@ -28,9 +30,20 @@ aws cloudformation describe-stacks --stack-name ai-daily-ci \
 
 记下输出里的 `DeployRoleArn` 和 `CfnServiceRoleArn`。
 
-### 2. 创建三个密钥
+### 2. 创建两个密钥
 
-- `ai-daily/config`：部署环境用的 `config.json`。从本机 `config.json` 复制成 `config.aws.json`（已被 `.gitignore`），修改：`llm.provider` 改为 `deepseek`；删掉 `llm.sso`、`llm.apiKeyCommand` 以及任何网关地址；加上 `"secretId": "ai-daily/llm-key"` 和 `"awsRegion": "<区域>"`；`push.discord.enabled` 为 `true`、`push.log.enabled` 为 `false`；保留 `schedule` 与 `feedback`（含 `channel_id`、`allowed_user_id`、`intake`）。
+LLM key 存放在已有的 JSON 密钥 `common_secret` 里，不需要另建密钥。
+
+- `ai-daily/config`：部署环境用的 `config.json`。从本机 `config.json` 复制成 `config.aws.json`（已被 `.gitignore`），修改：`llm.provider` 改为 `deepseek`；删掉 `llm.sso`、`llm.apiKeyCommand` 以及任何网关地址；加上以下字段，从已有的 JSON 密钥 `common_secret` 中读取 DeepSeek API key：
+
+  ```json
+  "secretId": "common_secret",
+  "secretKey": "deepseekapikey",
+  "awsRegion": "<区域>"
+  ```
+
+  另外：`push.discord.enabled` 为 `true`、`push.log.enabled` 为 `false`；保留 `schedule` 与 `feedback`（含 `channel_id`、`allowed_user_id`、`intake`）。
+
 - `ai-daily/env`：JSON 对象 `env.aws.json`（已被 `.gitignore`）：
 
   ```json
@@ -43,12 +56,12 @@ aws cloudformation describe-stacks --stack-name ai-daily-ci \
   ```
 
   不要放 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`（只是本机代理用）。
-- `ai-daily/llm-key`：纯文本的 LLM 密钥。
+
+> **安全说明**：IAM 只能授权到整个密钥，无法限制到某个键。因此 Fargate 任务角色和 Lightsail 的 `aidaily` 用户都能读到 `common_secret` 里的所有键（不只是 `deepseekapikey`）。如需收紧权限，改用专用密钥并去掉 `secretKey`（此时 `SecretString` 应为纯文本 key）。
 
 ```bash
 aws secretsmanager create-secret --name ai-daily/config --secret-string file://config.aws.json
 aws secretsmanager create-secret --name ai-daily/env --secret-string file://env.aws.json
-read -rs LLM_KEY && aws secretsmanager create-secret --name ai-daily/llm-key --secret-string "$LLM_KEY"; unset LLM_KEY
 ```
 
 ### 3. 设置 GitHub Actions 变量
@@ -145,7 +158,7 @@ gh workflow run deploy-fargate -f schedules_enabled=true
   sudo systemctl restart dnews-feedback.service
   ```
 
-- **轮换 LLM 密钥**：`aws secretsmanager put-secret-value --secret-id ai-daily/llm-key --secret-string "<新 key>"`，下一次任务自动用上。
+- **轮换 LLM 密钥**：在 `common_secret` 中更新 `deepseekapikey` 的值，下一次任务自动用上。若使用专用纯文本密钥，直接 `aws secretsmanager put-secret-value --secret-id <secret-name> --secret-string "<新 key>"`。
 - **查看 Fargate 日志**：`aws logs tail /ecs/ai-daily --follow`。
 - **Lightsail 同步**：`systemctl list-timers dnews-feedback-sync.timer`；`journalctl --namespace=dnews -u dnews-feedback-sync.service -n 50`。
 

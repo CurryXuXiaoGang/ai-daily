@@ -30,7 +30,7 @@ Parameters:
     Description: ai-daily/env 的完整 ARN（JSON：DISCORD_WEBHOOK_URL 等）
   LlmSecretArn:
     Type: String
-    Description: ai-daily/llm-key 的完整 ARN（纯文本 LLM key）
+    Description: LLM key 所在密钥的完整 ARN，可以是含多个键的 JSON 密钥（键名由 llm.secretKey 指定）
   LambdaFunctionName:
     Type: String
     Default: ai-daily-create-github-issue

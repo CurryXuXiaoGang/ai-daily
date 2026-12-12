@@ -425,7 +425,8 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `model` | string | 必填，模型名称，如 `deepseek-v4-flash` |
 | `baseUrl` | string | API 端点；deepseek 可省略，claude 必填 |
 | `apiKeyName` | string | 环境变量名称，系统会自动读取其值（本地模式，通常来自 `.env`）；`sso` 为 true 或配置了 `secretId` 时不使用 |
-| `secretId` | string | 可选。AWS Secrets Manager 中存放 LLM key 的密钥名或 ARN，密钥必须是**纯文本**（值即 key）。配置后改为从这里取 key，每个进程只取一次；与 `sso` 同时开启时 `sso` 优先。认证走 boto3 默认凭证链（如 EC2 实例角色，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue` 权限。属于部署环境配置：AWS 上的 `config.json` 配它，本地用 `.env` 时不要配 |
+| `secretId` | string | 可选。AWS Secrets Manager 中存放 LLM key 的密钥名或 ARN；可以是纯文本密钥（值即 key），也可配合 `secretKey` 从 JSON 密钥取指定键。配置后改为从这里取 key，每个进程只取一次；与 `sso` 同时开启时 `sso` 优先。认证走 boto3 默认凭证链（如 EC2 实例角色，配置里不放 AWS 密钥），需要 `secretsmanager:GetSecretValue` 权限。属于部署环境配置：AWS 上的 `config.json` 配它，本地用 `.env` 时不要配 |
+| `secretKey` | string | 可选；仅在配了 `secretId` 时生效。JSON 密钥里存放 LLM key 的键名。未配时把 `SecretString` 当纯文本处理；配置后把 `SecretString` 解析为 JSON 对象并取该键的值（必须是非空字符串） |
 | `awsRegion` | string | 可选，`secretId` 所在区域；省略则读环境变量 `AWS_REGION`，再由 boto3 按默认规则解析 |
 | `sso` | boolean | 可选，默认 `false`。为 `true` 时不读环境变量，改为每次调用 LLM 前执行 `apiKeyCommand` 获取 token（不缓存） |
 | `apiKeyCommand` | string | `sso` 为 `true` 时必填。shell 命令，stdout 作为 Bearer token；命令失败会抛错并带出 stderr。属于本机配置，只写在本地 `config.json`（已 gitignore） |

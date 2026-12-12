@@ -21,7 +21,8 @@ def test_runbook_covers_every_github_variable_the_workflow_uses():
 def test_runbook_covers_stacks_secrets_and_commands():
     runbook = _read("deploy/fargate/README.md")
     for needle in [
-        "ai-daily-ci", "ai-daily-app", "ai-daily/config", "ai-daily/env", "ai-daily/llm-key",
+        "ai-daily-ci", "ai-daily-app", "ai-daily/config", "ai-daily/env",
+        "common_secret", "secretKey", "LlmSecretName",
         "bootstrap-feedback.sh", "schedules_enabled", "create-access-key", "run-task",
     ]:
         assert needle in runbook, needle

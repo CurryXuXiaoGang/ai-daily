@@ -38,7 +38,7 @@ Lightsail `curry`（用户 aidaily，systemd）
   dnews-feedback-sync.timer：每 10 分钟下载 S3 的 fetch 文件 + git pull
   游标 ⇄ S3 feedback/cursor.json
 
-Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
+Secrets Manager：ai-daily/config、ai-daily/env、`llm.secretId` 指向的密钥（本部署为 `common_secret` 的 `deepseekapikey` 键）
 ```
 
 ## 4. Fargate 侧
@@ -52,7 +52,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 3. 执行任务命令（`fetch` 或 `push`）。
 4. `python -m src.state_sync push`：只上传变化的文件，不删除；无论任务成败都执行，并保留任务的退出码。
 
-**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名；任务定义同时设置 `AWS_DEFAULT_REGION`（栈所在区域）。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_DEFAULT_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用现有 `llm.secretId`，应用内用任务角色读取，不改代码。
+**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名；任务定义同时设置 `AWS_DEFAULT_REGION`（栈所在区域）。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_DEFAULT_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用 `llm.secretId`，本部署指向已有的 JSON 密钥 `common_secret`，应用通过 `llm.secretKey`（`deepseekapikey`）取指定键，任务角色读取，不改代码。
 
 **调度**（EventBridge Scheduler）：
 
@@ -66,7 +66,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 **角色（新建）**：
 
 - 执行角色：`AmazonECSTaskExecutionRolePolicy` + 读取 `ai-daily/config`、`ai-daily/env`。
-- 任务角色：对 S3 桶 `news-data/*` 读写 + 读取 LLM 密钥。
+- 任务角色：对 S3 桶 `news-data/*` 读写 + 读取 `llm.secretId` 指向的密钥（本部署为 `common_secret`）。
 - Scheduler 角色：`ecs:RunTask` + `iam:PassRole`（仅限上面两个角色）。
 
 **网络**：集群名、任务安全组 ID、两个子网 ID 都作为栈参数传入，值存在仓库的 GitHub Actions 变量里（不用 `ImportValue`，避免给 mysecretary 的栈增加依赖，也不把环境 ID 写进仓库）。
@@ -99,7 +99,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 
 - `lambda:InvokeFunction`：仅 `ai-daily-create-github-issue`。
 - S3：`feedback/*` 读写；`news-data/*` 只读；对桶 `ListBucket`。
-- Secrets Manager：读取 `ai-daily/config`、`ai-daily/env`、LLM 密钥（反馈服务的消息分类要调用 LLM）。
+- Secrets Manager：读取 `ai-daily/config`、`ai-daily/env`、`llm.secretId` 指向的密钥（本部署为 `common_secret`，IAM 只能授权到整个密钥，`aidaily` 用户可读其所有键）（反馈服务的消息分类要调用 LLM）。
 
 **出错时**：
 
@@ -133,13 +133,13 @@ feedback/     cursor.json                              不过期
 
 **`docker-build.yml`**（PR 上，仅在 Dockerfile、依赖或 `src/` 变化时触发）：只构建、不推送。
 
-**首次部署顺序**：栈带参数 `SchedulesEnabled`（默认 `false`）。① 管理员部署 `ai-daily-ci`；② 创建三个密钥、设置 GitHub 变量；③ 合并后 CI 构建镜像并创建 `ai-daily-app`（调度关闭）；④ 手动 `run-task` 验证；⑤ 用 `workflow_dispatch` 传 `schedules_enabled=true` 打开调度。之后每次合并沿用栈里当前的开关值。
+**首次部署顺序**：栈带参数 `SchedulesEnabled`（默认 `false`）。① 管理员部署 `ai-daily-ci`；② 创建两个密钥（`ai-daily/config`、`ai-daily/env`，LLM key 沿用已有的 `common_secret`）、设置 GitHub 变量；③ 合并后 CI 构建镜像并创建 `ai-daily-app`（调度关闭）；④ 手动 `run-task` 验证；⑤ 用 `workflow_dispatch` 传 `schedules_enabled=true` 打开调度。之后每次合并沿用栈里当前的开关值。
 
 ## 8. 费用估算（新加坡，ARM，价格取自 AWS Pricing API）
 
 - Fargate 单价：每 vCPU 小时 $0.04045，每 GB 小时 $0.00442；公有 IPv4 每小时 $0.005（任务运行期间才计）。
 - fetch 每月 720 次、push 每月 60 次，按 0.5 vCPU / 1 GB：每次 3 / 5 / 10 分钟分别约 $1.0 / $1.6 / $3.2。**运行时长是假设，待实测。**
-- Secrets Manager：3 个密钥，每个每月约 $0.4（估算，未经 API 核对）。
+- Secrets Manager：2 个新建密钥（`ai-daily/config`、`ai-daily/env`），每个每月约 $0.4（估算，未经 API 核对）；`common_secret` 已有，不新增费用。
 - Lightsail：沿用现有实例，无新增。
 - 合计约每月 $3 到 $5。
 
