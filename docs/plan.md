@@ -52,12 +52,16 @@
 | 部署配置存放 | config.json 放私有 S3 对象（`config/config.json`），两个 Discord 凭据作为键加进已有的 `common_secret`（`aidaily_discord_webhook_url`、`aidaily_discord_bot_token`），不新建任何 Secrets Manager 密钥 | 用户不想新建密钥；CI 只需读一个 S3 对象而不必读整个共用密钥；状态桶挪到管理员栈以便首次部署前就能放配置 |
 | 调度来源 | 部署时由 `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 生成 Scheduler 资源 | push 靠 `push_cron` 判早晚报,调度与它错位会让早晚报互换;沿用 `_gen_units.py` 的"配置唯一来源"做法 |
 | 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
+| OIDC 信任的 sub 格式 | 部署角色信任条件的 `sub` 用 immutable subject 格式 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，由管理员栈参数 `GitHubSubjectPrefix` 提供 | 该账号的仓库启用了 immutable subject，令牌 `sub` 带数字 ID，只写名字的旧格式会被拒绝（首次部署即因此失败）；带 ID 的格式也不会被同名重建的仓库冒用 |
 | Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀（含 `config/config.json`）、读 `common_secret` | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
 
 ## 开发进度
 
 **2026-12-12**
 
+- 🔧 首次部署（`deploy-fargate`）在 `configure-aws-credentials` 一步被拒：`Not authorized to perform sts:AssumeRoleWithWebIdentity`
+  - 根因：该账号的仓库启用了 immutable subject（`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` 返回 `use_immutable_subject: true`），令牌 `sub` 形如 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，而部署角色的信任条件写的是不带 ID 的旧格式；已有的 `mysecretary-github-deploy` 角色一直用带 ID 的格式，这是对照证据
+  - 修复：管理员栈参数 `GitHubRepo` 改为 `GitHubSubjectPrefix`（默认带 ID 的前缀），信任条件引用它；测试断言默认值必须是带 ID 的格式；运维手册与排错表同步
 - 🚧 部署配置改放 S3、Discord 凭据改放 `common_secret`、状态桶挪到管理员栈
   - `config.json`（不含凭据）放私有 S3 对象 `config/config.json`，`common_secret` 新增两个键 `aidaily_discord_webhook_url`、`aidaily_discord_bot_token`
   - 状态桶从应用栈（`ai-daily-app`）挪到管理员栈（`ai-daily-ci`），应用栈改为引用参数 `StateBucketName`

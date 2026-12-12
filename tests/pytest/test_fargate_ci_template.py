@@ -1,6 +1,7 @@
 """管理员栈模板测试：部署角色只能构建、部署与传递服务角色，不含 IAM 管理权限"""
 
 import json
+import re
 from pathlib import Path
 
 from tests.pytest.cfn_helpers import load_template
@@ -32,8 +33,16 @@ def _wildcard_actions(statements):
 
 def test_parameters():
     params = load_template(CI_PATH.read_text(encoding="utf-8"))["Parameters"]
-    assert set(params) == {"GitHubRepo", "AppStackName", "CommonSecretName"}
+    assert set(params) == {"GitHubSubjectPrefix", "AppStackName", "CommonSecretName"}
     assert params["CommonSecretName"]["Default"] == "common_secret"
+
+
+def test_subject_prefix_default_uses_the_immutable_id_format():
+    # 该仓库启用了 immutable subject：令牌 sub 形如 repo:<owner>@<owner_id>/<repo>@<repo_id>:...
+    # 只写名字的旧格式匹配不上，AssumeRoleWithWebIdentity 会被拒绝
+    params = load_template(CI_PATH.read_text(encoding="utf-8"))["Parameters"]
+    prefix = params["GitHubSubjectPrefix"]["Default"]
+    assert re.fullmatch(r"repo:CurryXuXiaoGang@[0-9]+/ai-daily@[0-9]+", prefix), prefix
 
 
 def test_resources():
@@ -72,7 +81,7 @@ def test_deploy_role_trusts_only_main_of_this_repo():
     condition = trust["Condition"]["StringEquals"]
     assert condition["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
     assert condition["token.actions.githubusercontent.com:sub"] == {
-        "Fn::Sub": "repo:${GitHubRepo}:ref:refs/heads/main"
+        "Fn::Sub": "${GitHubSubjectPrefix}:ref:refs/heads/main"
     }
 
 

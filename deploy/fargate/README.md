@@ -17,6 +17,8 @@
 
 创建 S3 状态桶、ECR 仓库 `ai-daily`、GitHub 部署角色 `ai-daily-github-deploy`、CloudFormation 服务角色 `ai-daily-cfn-service`。前提：账号里已有 GitHub 的 OIDC 提供方 `token.actions.githubusercontent.com`。
 
+部署角色只信任 `main` 分支，信任条件里的 `sub` 前缀由参数 `GitHubSubjectPrefix` 给出。**该 GitHub 账号启用了 immutable subject，令牌里的 `sub` 带 owner 和仓库的数字 ID**（形如 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`），只写名字的旧格式会被 AWS 拒绝（报 `Not authorized to perform sts:AssumeRoleWithWebIdentity`）。参数默认值已按本仓库填好；换仓库或账号时，用 `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` 查看 `sub_claim_prefix`，再用 `--parameter-overrides GitHubSubjectPrefix=<值>` 覆盖。
+
 本部署把 LLM key 存放在已有的 JSON 密钥 `common_secret` 中（键 `deepseekapikey`）。如需使用其他密钥，用 `--parameter-overrides CommonSecretName=<名字>` 覆盖默认值 `common_secret`。
 
 ```bash
@@ -169,4 +171,5 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 | 反馈服务回复"来源为空" | Lightsail 上 `news-data/fetch-*.json` 是否同步下来（看同步定时器日志） |
 | 重启后漏了消息 | 检查 `s3://<StateBucketName>/feedback/cursor.json` 是否存在、`aidaily` 对 `feedback/*` 的权限 |
 | 工作流在 `cloudformation deploy` 失败 | 先看栈事件：`aws cloudformation describe-stack-events --stack-name ai-daily-app --max-items 10` |
+| 工作流第一步 `configure-aws-credentials` 报 `Not authorized to perform sts:AssumeRoleWithWebIdentity` | 部署角色信任条件里的 `sub` 与令牌不一致。用 `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` 查 `sub_claim_prefix`（启用 immutable subject 时带数字 ID），对照 `aws iam get-role --role-name ai-daily-github-deploy` 里的信任策略；不一致就用 `GitHubSubjectPrefix` 参数重新部署管理员栈 |
 | 工作流在读 config.json 时失败 | 确认 `s3://<StateBucketName>/config/config.json` 存在且含 `llm.secretId`；部署角色对该对象有 `s3:GetObject` |

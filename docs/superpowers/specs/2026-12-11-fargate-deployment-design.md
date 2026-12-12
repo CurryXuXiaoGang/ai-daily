@@ -123,7 +123,7 @@ feedback/     cursor.json                              不过期
 
 **`deploy-fargate.yml`**（合并到 `main` 触发；`docs/**`、`tests/**` 不触发）：
 
-1. 通过已有的 GitHub OIDC 提供方扮演新建的 `ai-daily-github-deploy` 角色（信任范围：本仓库的 `main`）。
+1. 通过已有的 GitHub OIDC 提供方扮演新建的 `ai-daily-github-deploy` 角色（信任范围：本仓库的 `main`；该账号启用了 immutable subject，所以信任条件里的 `sub` 用带 owner / 仓库数字 ID 的格式 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，由管理员栈参数 `GitHubSubjectPrefix` 提供）。
 2. 在 `ubuntu-24.04-arm` runner 上构建镜像，以 git sha 为标签推送到 ECR `ai-daily`。
 3. 从 S3 读取 `s3://<bucket>/config/config.json`（`aws s3 cp`），用 `_gen_schedule.py` 生成调度参数，读取 `llm.secretId` 写入环境变量 `LLM_SECRET_ID`；写 `STATE_BUCKET_NAME` 到环境变量。对这两个值做格式校验（`^[A-Za-z0-9/_+=.@-]+$`），防止换行注入。
 4. `aws cloudformation deploy`（传入镜像标签、`StateBucketName`、`CommonSecretArn`）。
