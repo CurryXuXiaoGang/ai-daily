@@ -211,6 +211,10 @@ export SSL_CERT_FILE=$HOME/.ai-daily-ca.pem REQUESTS_CA_BUNDLE=$HOME/.ai-daily-c
 
 ---
 
+## 云端部署（Fargate + Lightsail）
+
+fetch / push 可以部署成 AWS Fargate 上的定时一次性任务（状态放 S3），反馈服务常驻在 Lightsail 实例上。镜像由 `Dockerfile` 构建，合并到 `main` 后由 GitHub Actions 自动部署。新增环境变量 `STATE_BUCKET`（S3 状态桶名，未设置则纯本地运行）。完整的上线与运维步骤见 [`deploy/fargate/README.md`](deploy/fargate/README.md)，设计见 [`docs/superpowers/specs/2026-12-11-fargate-deployment-design.md`](docs/superpowers/specs/2026-12-11-fargate-deployment-design.md)。
+
 ## 系统服务管理
 
 部署完成后，使用以下命令管理服务。
@@ -442,7 +446,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ### feedback —— 回复反馈（可选）
 
-仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在私有仓库 `curry-issue` 建 issue；EC2 上的 worker 和 agent 按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
+仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在私有仓库 `curry-issue` 建 issue；Lightsail 实例 `curry` 上的 worker 和 agent 按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|

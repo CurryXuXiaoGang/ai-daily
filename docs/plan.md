@@ -44,14 +44,22 @@
 | 兴趣加分上限 | 封顶 `filter.hot_threshold - 1` | 90 分的含义是"官方首发里程碑",不能被个人兴趣稀释成即时快讯 |
 | 反馈状态存放(已被取代) | 上一版为独立 `news-data/feedback-state.json` | 2026-12-11 起改为仓库内 `preferences/` 文件,见下面几行 |
 | 偏好入库方式 | 偏好存成仓库里的 `preferences/`(每项一个 JSON),agent 通过 PR 修改;PR 上跑校验 | 服务器无持久盘且会更换;每项一个文件使并行 PR 互不冲突 |
-| 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → EC2 worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 EC2;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
+| 请求提交链路 | 应用 → Lambda → 私有仓库 `curry-issue` 的 issue → Lightsail worker/agent → PR | Fargate 里的应用不持有 GitHub 凭据;agent 凭据只在 Lightsail;`curry-issue` 是多项目共用的 issue 中枢、永远只放 issue |
 | 仓库可见性与 main 保护 | ai-daily 保持公开并为 `main` 开启保护(必须走 PR,必选检查 `validate-preferences`);规则/偏好/源文件公开可见 | 公开仓库可免费开保护;原始请求保留在私有仓库 |
 | 歧义处理 | 不再在 Discord 里追问;agent 在 issue 里评论并打 `status:needs-info`。回复的是 GitHub / HN 等非 RSS 板块推送并说"这个源别推了"时,issue 里 `sources` 为空,应用照常建 issue,由 agent 追问具体源名称或 RSS 地址 | 应用不再持有任何待确认的本地状态;来源反查只覆盖 RSS 条目,不在应用侧为非 RSS 板块加特例 |
+| 云端部署形态 | fetch/push 以一次性任务跑在复用的 Fargate 集群上(EventBridge Scheduler),反馈服务常驻在 Lightsail 实例 `curry`;状态放 S3,配置与密钥放 Secrets Manager | Fargate 本地盘是临时的,状态必须进 S3;Lightsail 机器可能被擦掉重建,所以机器上只放可重建的东西(代码、bootstrap 渲染的配置),游标镜像到 S3 |
+| 调度来源 | 部署时由 `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 生成 Scheduler 资源 | push 靠 `push_cron` 判早晚报,调度与它错位会让早晚报互换;沿用 `_gen_units.py` 的"配置唯一来源"做法 |
+| 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
+| Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀、读三个密钥 | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
 
 ## 开发进度
 
 **2026-12-11**
 
+- 🚧 云端部署(Fargate + Lightsail)代码与文档已实现,待上线与验收
+  - fetch/push:Dockerfile + 入口脚本(拉状态、跑任务、回传状态)、`src/state_sync.py`(S3 同步,`STATE_BUCKET` 未设置时为 no-op)、`scripts/_gen_schedule.py`(调度从 `config.json` 渲染)、`deploy/fargate/template.yaml`(应用栈)与 `ci.yaml`(管理员栈)、`deploy-fargate.yml`(合并后部署)
+  - 反馈服务:游标镜像到 S3、`dnews-feedback-sync.timer`(每 10 分钟同步 fetch 文件与 `git pull`)、`scripts/bootstrap-feedback.sh`(幂等,机器可擦掉重建)
+  - 设计见 [`docs/superpowers/specs/2026-12-11-fargate-deployment-design.md`](superpowers/specs/2026-12-11-fargate-deployment-design.md),计划见 [`docs/superpowers/plans/2026-12-11-fargate-deployment.md`](superpowers/plans/2026-12-11-fargate-deployment.md),运维手册见 [`deploy/fargate/README.md`](../deploy/fargate/README.md)
 - ✅ 反馈改为 issue 驱动的偏好入库(取代 2026-12-10 的本地状态写入路径)
   - 应用:过滤 → LLM 分类(request/chat)→ 调 Lambda;不碰 GitHub;回执带 issue 链接
   - Lambda `issue-intake`(`deploy/issue-intake/`,标准库 + CloudFormation 模板)在私有仓库 `curry-issue` 建 issue,按 `dedupe_key` 去重,接口与项目无关
@@ -63,8 +71,8 @@
   - 部署注意:`aws cloudformation deploy` 对未传的参数沿用栈内旧值,已有栈改函数名必须显式传 `FunctionName=...`
   - 其余验收:`preferences/` 读时调分(合法规则生效、封顶/下限、`block`、非法文件只警告,磁盘上仍是原始分;用已有 fetch 数据与 fetch 实际调用的函数验证,没有跑真实 fetch,以免触发 LLM 与 Discord 推送)、`validate-preferences` 检查(合法文件通过、非法文件失败)均已通过;`main` 保护此前已开启(必须走 PR、必选检查 `validate-preferences`、禁止强推与删除)
   - 修复 `scripts/protect-main.sh` 末行 `$CHECK）` 在 macOS bash 3.2 + UTF-8 下被当成变量名的一部分,`set -u` 报错、退出码非 0(保护本身已应用成功),并补回归测试
-  - 未完成:EC2 worker 尚未实现,issue 暂时只会停在 `curry-issue`,无法验证"worker/agent 按手册开 PR"
-- 待办(不在本次范围):Docker 化与 Fargate 调度、GitHub Actions 部署到 ECS、Lambda 部署脚本、CloudWatch 自动建 issue、EC2 worker 实现、pytest CI
+  - 未完成:Lightsail worker 尚未实现,issue 暂时只会停在 `curry-issue`,无法验证"worker/agent 按手册开 PR"
+- 待办(不在本次范围):Lambda 部署脚本、CloudWatch 自动建 issue、Lightsail worker 实现、pytest CI
 
 **2026-12-10**
 
