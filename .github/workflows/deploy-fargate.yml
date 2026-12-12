@@ -59,7 +59,7 @@ jobs:
           ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
           BUCKET="ai-daily-${ACCOUNT}-${AWS_REGION}"
           aws s3 cp "s3://$BUCKET/config/config.json" "$RUNNER_TEMP/config.json"
-          STATE_BUCKET_NAME="$BUCKET"
+          export STATE_BUCKET_NAME="$BUCKET"
           python3 -c "
           import json, sys, os, re
           d = json.load(open(sys.argv[1]))
