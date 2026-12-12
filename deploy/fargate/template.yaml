@@ -143,6 +143,8 @@ Resources:
           Environment:
             - Name: STATE_BUCKET
               Value: !Ref StateBucket
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
           Secrets:
             - Name: APP_CONFIG_JSON
               ValueFrom: !Ref ConfigSecretArn

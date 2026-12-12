@@ -15,22 +15,29 @@ from tests.pytest.s3_fake import FakeS3  # noqa: E402
 
 
 class GitRunner:
-    def __init__(self, heads, changed=(), pull_rc=0, sync_rc=0):
+    def __init__(self, heads, changed=(), pull_rc=0, sync_rc=0, second_rev_parse_rc=0, diff_rc=0):
         self.heads = list(heads)
         self.changed = list(changed)
         self.pull_rc = pull_rc
         self.sync_rc = sync_rc
+        self.second_rev_parse_rc = second_rev_parse_rc
+        self.diff_rc = diff_rc
         self.calls = []
+        self._rev_parse_count = 0
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(tuple(cmd))
         done = lambda rc=0, out="": subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="boom")
         if cmd[:2] == ["git", "rev-parse"]:
+            self._rev_parse_count += 1
+            if self._rev_parse_count == 2:
+                if self.second_rev_parse_rc != 0:
+                    return done(self.second_rev_parse_rc)
             return done(0, self.heads.pop(0) + "\n")
         if cmd[:2] == ["git", "pull"]:
             return done(self.pull_rc)
         if cmd[:2] == ["git", "diff"]:
-            return done(0, "\n".join(self.changed) + "\n")
+            return done(self.diff_rc, "\n".join(self.changed) + "\n")
         if cmd[-1] == "sync":
             return done(self.sync_rc)
         return done()
@@ -120,6 +127,18 @@ def test_fetch_files_failure_returns_one(tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_BUCKET", "bkt")
     monkeypatch.setattr(state_sync, "_client", lambda **kw: Boom())
     assert feedback_sync.sync_fetch_files(tmp_path) == 1
+
+
+def test_second_rev_parse_failure_returns_one_without_restart(tmp_path):
+    runner = GitRunner(["a"], second_rev_parse_rc=1)
+    assert feedback_sync.sync_git(tmp_path, runner=runner) == 1
+    assert not (tmp_path / ".restart-needed").exists()
+
+
+def test_diff_failure_returns_one_without_restart(tmp_path):
+    runner = GitRunner(["a", "b"], diff_rc=1)
+    assert feedback_sync.sync_git(tmp_path, runner=runner) == 1
+    assert not (tmp_path / ".restart-needed").exists()
 
 
 def test_main_runs_both_steps_even_if_the_first_fails(monkeypatch):

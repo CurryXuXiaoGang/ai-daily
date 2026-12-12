@@ -68,6 +68,8 @@ gh variable set SUBNET_IDS --body "<子网ID1>,<子网ID2>"
 
 ### 5. 手动验证（调度仍关闭）
 
+执行 `run-task` 的身份需要 `ecs:RunTask`，以及对执行角色和任务角色（栈 `ai-daily-app` 创建的两个 `ai-daily-app-*` 角色）的 `iam:PassRole`。
+
 ```bash
 export CLUSTER_NAME=<集群名> SG=<任务安全组> SUBNETS=<子网ID1>,<子网ID2>
 aws ecs run-task --cluster "$CLUSTER_NAME" --launch-type FARGATE --task-definition ai-daily \
@@ -138,7 +140,8 @@ gh workflow run deploy-fargate -f schedules_enabled=true
   ```bash
   sudo -u aidaily -H /home/aidaily/.local/bin/uv run --project /opt/ai-daily \
     python /opt/ai-daily/scripts/pull_config.py --config-secret ai-daily/config \
-    --env-secret ai-daily/env --project-dir /opt/ai-daily
+    --env-secret ai-daily/env --project-dir /opt/ai-daily \
+    --region <区域>
   sudo systemctl restart dnews-feedback.service
   ```
 

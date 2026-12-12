@@ -52,7 +52,7 @@ Secrets Manager：ai-daily/config、ai-daily/env、LLM 密钥
 3. 执行任务命令（`fetch` 或 `push`）。
 4. `python -m src.state_sync push`：只上传变化的文件，不删除；无论任务成败都执行，并保留任务的退出码。
 
-**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_DEFAULT_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用现有 `llm.secretId`，应用内用任务角色读取，不改代码。
+**配置注入**：任务定义的 `secrets` 把 `ai-daily/config`（`config.json` 原文，约 4.4 KB）注入为 `APP_CONFIG_JSON`，并从 `ai-daily/env`（JSON）按键注入 fetch / push 需要的 `DISCORD_WEBHOOK_URL`；`DISCORD_BOT_TOKEN` 只有 Lightsail 需要，Fargate 不注入。`STATE_BUCKET` 不是密钥，由任务定义的 `environment` 直接设为栈内桶名；任务定义同时设置 `AWS_DEFAULT_REGION`（栈所在区域）。`ai-daily/env` 里的键是 `DISCORD_WEBHOOK_URL`、`DISCORD_BOT_TOKEN`、`STATE_BUCKET`、`AWS_DEFAULT_REGION`，其中后两项只供 Lightsail 渲染 `.env` 用。本地 `.env` 里的 `SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE` 只是本机代理用，不进入密钥。LLM 密钥沿用现有 `llm.secretId`，应用内用任务角色读取，不改代码。
 
 **调度**（EventBridge Scheduler）：
 

@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+
 REPO_ROOT = Path(__file__).parent.parent.parent
 
 
@@ -49,3 +50,20 @@ def test_plan_records_the_decisions():
     plan = _read("docs/plan.md")
     for needle in ["云端部署形态", "调度来源", "部署权限边界", "Lightsail 上的长期密钥"]:
         assert needle in plan, needle
+
+
+def test_runbook_pull_config_command_includes_region():
+    runbook = _read("deploy/fargate/README.md")
+    # The pull_config.py command must pass --region so boto3 doesn't get NoRegionError on Lightsail
+    # (Lightsail has no instance metadata; uv run doesn't read .env automatically)
+    # Find the fenced code block that contains pull_config.py and check that block for --region
+    blocks = re.findall(r"```[^\n]*\n(.*?)```", runbook, re.DOTALL)
+    pull_block = next((b for b in blocks if "pull_config.py" in b), None)
+    assert pull_block is not None, "pull_config.py command not found in any code block in runbook"
+    assert "--region" in pull_block, f"--region missing from pull_config.py command block:\n{pull_block}"
+
+
+def test_runbook_run_task_requires_permission_docs():
+    runbook = _read("deploy/fargate/README.md")
+    assert "ecs:RunTask" in runbook, "runbook must document ecs:RunTask permission for run-task"
+    assert "iam:PassRole" in runbook, "runbook must document iam:PassRole permission for run-task"

@@ -84,7 +84,9 @@ def test_only_the_secrets_fargate_needs_are_injected():
     (container,) = _template()["Resources"]["TaskDefinition"]["Properties"]["ContainerDefinitions"]
     assert {s["Name"] for s in container["Secrets"]} == {"APP_CONFIG_JSON", "DISCORD_WEBHOOK_URL"}
     assert "DISCORD_BOT_TOKEN" not in json.dumps(container)
-    assert {e["Name"] for e in container["Environment"]} == {"STATE_BUCKET"}
+    assert {e["Name"] for e in container["Environment"]} == {"STATE_BUCKET", "AWS_DEFAULT_REGION"}
+    aws_default_region = next(e for e in container["Environment"] if e["Name"] == "AWS_DEFAULT_REGION")
+    assert aws_default_region["Value"] == {"Ref": "AWS::Region"}
 
 
 def test_roles_are_new_and_scoped():

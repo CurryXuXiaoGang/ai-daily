@@ -42,11 +42,17 @@ def sync_git(project_dir, runner=subprocess.run) -> int:
         print(f"❌ git pull 失败: {pull.stderr}")
         return 1
     after = _git(runner, project_dir, "rev-parse", "HEAD")
+    if after.returncode != 0:
+        print(f"❌ git rev-parse 失败(pull 之后): {after.stderr}")
+        return 1
     old, new = before.stdout.strip(), after.stdout.strip()
     if old == new:
         print("ℹ️ 代码无更新")
         return 0
     diff = _git(runner, project_dir, "diff", "--name-only", old, new)
+    if diff.returncode != 0:
+        print(f"❌ git diff 失败: {diff.stderr}")
+        return 1
     changed = diff.stdout.split()
     print(f"⬇️ 代码已更新 {old[:7]} → {new[:7]}，变更 {len(changed)} 个文件")
     if needs_dep_sync(changed):

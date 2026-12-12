@@ -245,7 +245,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 敏感凭证名通过 config.json 的 `*.apiKeyName` 字段指定环境变量名，由 `os.environ` 读取；约定通过 `.env` 提供，systemd 部署时 install.sh 会注入到 service 单元的 `EnvironmentFile`。
 
-云端部署新增的环境变量：`STATE_BUCKET`（S3 状态桶名，未设置则纯本地）、`AWS_DEFAULT_REGION`（Lightsail 的 `.env` 里设置，boto3 用）、`APP_CONFIG_JSON`（仅 Fargate 入口脚本读取，内容写成 `config.json`）。
+云端部署新增的环境变量：`STATE_BUCKET`（S3 状态桶名，未设置则纯本地）、`AWS_DEFAULT_REGION`（Lightsail 的 `.env` 里设置，boto3 用；Fargate 任务定义同样设置 `AWS_DEFAULT_REGION`，值为栈所在区域）、`APP_CONFIG_JSON`（仅 Fargate 入口脚本读取，内容写成 `config.json`）。
 
 ## 云端部署形态（Fargate + Lightsail）
 
