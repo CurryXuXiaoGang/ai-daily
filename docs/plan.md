@@ -59,6 +59,10 @@
 
 **2026-12-12**
 
+- ✅ Fargate 部分已上线并验证（OIDC 修复后首次部署成功，应用栈 `ai-daily-app` 就绪）
+  - 手动 `run-task`：fetch 约 4 分钟（372 个订阅源，抓到 18 条并评分，状态同步到 S3）、push 约 2 分钟（发出完整早报到 Discord），两次退出码 0
+  - 调度已用 `workflow_dispatch -f schedules_enabled=true` 打开：fetch 每 60 分钟，早报 08:00、晚报 17:00（UTC+8）
+  - 待办：Lightsail 上的反馈服务（bootstrap 与验收）；观察几次定时运行；抓取失败的约 10 个源（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）待判断是否比本机更差
 - 🔧 首次部署（`deploy-fargate`）在 `configure-aws-credentials` 一步被拒：`Not authorized to perform sts:AssumeRoleWithWebIdentity`
   - 根因：该账号的仓库启用了 immutable subject（`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` 返回 `use_immutable_subject: true`），令牌 `sub` 形如 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，而部署角色的信任条件写的是不带 ID 的旧格式；已有的 `mysecretary-github-deploy` 角色一直用带 ID 的格式，这是对照证据
   - 修复：管理员栈参数 `GitHubRepo` 改为 `GitHubSubjectPrefix`（默认带 ID 的前缀），信任条件引用它；测试断言默认值必须是带 ID 的格式；运维手册与排错表同步
