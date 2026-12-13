@@ -62,11 +62,13 @@
 
 **2026-12-13**
 
-- 🚧 issue 改建到本仓库 `ai-daily`(不再用私有仓库 `curry-issue`),由 EC2 上的 DeepSeek harness super agent 监控,不再实现 Lightsail worker
+- ✅ issue 改建到本仓库 `ai-daily`(不再用私有仓库 `curry-issue`),由 EC2 上的 DeepSeek harness super agent 监控,不再实现 Lightsail worker
   - 已改:`README.md`、`preferences/README.md`、`docs/tech-spec.md`、`docs/agent-playbook.md`、`deploy/issue-intake/` 的 README 与模板描述;`handler.py` 与测试不变(目标仓库来自 `IssueRepo` 参数)
   - ✅ 已完成并验收:`ai-daily` 开启 Issues;Secrets Manager 里的 token 换成只对 `ai-daily` 有 Issues 读写权限的(先换密钥再改栈,避免函数缓存旧 token);栈 `curry-issue-intake` 用 `update-stack --use-previous-template` 把 `IssueRepo` 改为 `CurryXuXiaoGang/ai-daily`(约 13 秒完成);真实 Discord 请求建出 `ai-daily` 的 issue #8,`project:ai-daily`、`source:discord` 标签由 GitHub 自动创建
   - 测试 issue #8 已关闭;`curry-issue` 仓库同日已无法访问(`gh repo view` 查不到),遗留 issue 无从迁移
-  - 待办:让 DeepSeek harness super agent 改为监控 `ai-daily`(在 harness 项目里配置,不在本仓库)
+  - ✅ DeepSeek harness super agent 已改为监控 `ai-daily`,端到端走通:Discord 请求“减少融资类的新闻推荐哈”→ issue #12 → agent 评论回执并开 PR #13 → 合并(`76349e4`,新增规则 `preferences/rules/r-20261213-fund.json`,`delta: -10`)。规则随镜像发布,合并后的自动部署已成功(run 49116019903),下一次 fetch/push 运行即使用新规则
+  - 审查 PR #13 时发现并已由 agent 改掉的误伤:规则关键词是子串匹配、无词边界,`series a` 会命中 `time series analysis`,`a轮`/`a 轮` 会命中 `Kafka 轮询`、`Meta 轮番`;最终关键词为 `融资`、`funding`、`financing`、`获投`、`天使轮`、`种子轮`、`seed round`、`raises $`、`raised $`
+  - 遗留(待决定,尚未改手册):agent 的实际行为与 `docs/agent-playbook.md` 不一致——分支名是 `agent/<描述>-<哈希>` 而非 `feedback/issue-<N>`;不按手册给 issue 加 `status:*` 标签(#12 只有 `project:ai-daily`、`source:discord`,评论里的 `<!-- dsh-superagent:... -->` 只是回复去重标记,不承载状态);PR 描述用 `AGENTS.md` 的四段(问题/方案/验收标准/验证)而非手册的“变更/来源/校验”模板;PR 合并后检查时 issue #12 仍是开放状态(手册要求合并后由 agent 关闭)。要么改手册对齐 agent,要么让 agent 按手册来
   - 栈名 `curry-issue-intake` 与 issue 正文里的 `curry-issue:v1` 标记保持不变(改名要重建栈,标记是 agent 解析用的格式标识)
 
 **2026-12-12**
