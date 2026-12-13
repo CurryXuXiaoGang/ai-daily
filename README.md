@@ -447,7 +447,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ### feedback —— 回复反馈（可选）
 
-仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在私有仓库 `curry-issue` 建 issue；Lightsail 实例 `curry` 上的 worker 和 agent 按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
+仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在本仓库建 issue（本仓库是公开的，issue 里的原话与相关订阅源/链接也公开可见）；EC2 上的 DeepSeek harness super agent 监控这些 issue，按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|

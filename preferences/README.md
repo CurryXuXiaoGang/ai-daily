@@ -2,7 +2,7 @@
 
 用户的评分规则、偏好和订阅源增删，**每项一个 JSON 文件**，文件名（去掉 `.json`）就是 id。fetch/push 运行时只读这个目录，它随镜像一起发布。
 
-变更只通过 PR 进入：Discord 里的请求 → 私有仓库 `curry-issue` 的 issue → agent 按 [`docs/agent-playbook.md`](../docs/agent-playbook.md) 修改这里并开 PR → 你审核合并。PR 上会自动运行 `python scripts/validate_preferences.py`。
+变更只通过 PR 进入：Discord 里的请求 → 本仓库的 issue → agent 按 [`docs/agent-playbook.md`](../docs/agent-playbook.md) 修改这里并开 PR → 你审核合并。PR 上会自动运行 `python scripts/validate_preferences.py`。
 
 ```
 preferences/

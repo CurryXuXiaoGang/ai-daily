@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: ai-daily-create-github-issue — 把请求落成私有仓库 curry-issue 里的 GitHub issue（多项目共用的通用入口）
+Description: ai-daily-create-github-issue — 把请求落成 GitHub issue（目标仓库由参数 IssueRepo 指定；多项目共用的通用入口）
 
 Parameters:
   FunctionName:
@@ -8,10 +8,10 @@ Parameters:
     Default: ai-daily-create-github-issue
   IssueRepo:
     Type: String
-    Description: "owner/repo，例如 CurryXuXiaoGang/curry-issue"
+    Description: "owner/repo，例如 CurryXuXiaoGang/ai-daily"
   GitHubTokenSecretArn:
     Type: String
-    Description: "存放 GitHub token 的 Secrets Manager 密钥 ARN（token 只需要 curry-issue 的 Issues 写权限）"
+    Description: "存放 GitHub token 的 Secrets Manager 密钥 ARN（token 只需要 IssueRepo 所指仓库的 Issues 读写权限）"
 
 Resources:
   IntakeFunction:
