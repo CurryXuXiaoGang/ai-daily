@@ -149,7 +149,7 @@ config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;
 prompts/                   LLM 提示词文本;score / immediate_push / digest 各自独立文件
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
 preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
-deploy/issue-intake/       把请求落成私有仓库 curry-issue 里 issue 的 Lambda 与 CloudFormation 模板
+deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudFormation 模板(目标仓库由参数 IssueRepo 指定,当前是本仓库)
 .env                       敏感凭证(API Key / Webhook URL),通过环境变量注入,不入库
 ```
 
@@ -168,15 +168,15 @@ deploy/issue-intake/       把请求落成私有仓库 curry-issue 里 issue 的
 
 用户在推送频道里发消息,系统把请求变成 PR,审核合并并部署后增删订阅源、调整评分规则与偏好。详细设计见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。架构层关键约束:
 
-- **应用不碰 GitHub**:`dnews-feedback.service`(discord.py Gateway)过滤、用 LLM 分类后,通过 boto3 调 Lambda `issue-intake`,由它在私有仓库 `curry-issue` 建 issue;Lightsail 实例 `curry` 上的 worker 轮询 issue,交给 agent 修改本仓库的 `preferences/` 并开 PR
+- **应用不碰 GitHub**:`dnews-feedback.service`(discord.py Gateway)过滤、用 LLM 分类后,通过 boto3 调 Lambda `issue-intake`,由它在本仓库(公开)建 issue;EC2 上的 DeepSeek harness super agent 监控本仓库的 issue,修改 `preferences/` 并开 PR(没有单独的 worker)
 - **偏好是仓库里的文件**:`preferences/` 每项一个 JSON 文件(rules / prefs / sources/add / sources/block),经 PR 入库、随镜像发布;`scripts/validate_preferences.py` 在 PR 上校验(`validate-preferences` 是 `main` 保护的必选检查)
 - **合并并部署后才生效**:服务器上没有可变的偏好状态;fetch/push 每次启动读取 `preferences/`,缺失或损坏按"无偏好"放行
 - 评分规则是**读时视图**:磁盘上的 fetch 文件只存 LLM 原始分,规则在热点判定与 `min_score` 过滤处现算;加分封顶 `filter.hot_threshold - 1`
 - 偏好段落经 `{user_preferences}` 占位符注入 5 个选择类提示词(score_batch / digest / section_github / section_hackernews_select / insights),无偏好时与改动前逐字一致
 - 订阅源增删叠加在 `config.json` 之上(`merge_sources(..., overlay)`),不改写 `config.json` 与 `resources/rss.opml`;屏蔽 = 在 `sources/block/` 新增文件
 - 应用**不转发被回复推送的文章原文**(外部抓取内容是提示词注入入口),只转发解析出的订阅源和文章链接
-- Lambda 接口与项目无关(`project` / `source` / `dedupe_key`),`curry-issue` 是多项目共用的 issue 中枢,永远只放 issue
-- worker 与 agent 的约定见 `docs/agent-playbook.md`
+- Lambda 接口与项目无关(`project` / `source` / `dedupe_key`),issue 建在哪个仓库只由 `IssueRepo` 参数决定;当前指向本仓库,issue 内容(用户原话、回复所涉订阅源与链接)因此公开可见
+- agent 的约定见 `docs/agent-playbook.md`
 
 模块协作的关键约定：
 
