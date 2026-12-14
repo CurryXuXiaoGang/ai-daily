@@ -63,7 +63,7 @@
 
 （以上 `//` 注释仅为说明，真实文件必须是纯 JSON。）
 
-限制：规则最多 50 条、偏好最多 20 条；`keywords` 1–10 个、每个 ≤30 字；`delta` 只能是 `5/10/20/-5/-10/-20/"block"`；`text` ≤200 字；`xmlUrl` 必须是 http/https 链接，且 `sources/add/` 里的不能指向本机或内网（`localhost`、`*.local`、`*.internal`、私网/回环/链路本地 IP，`2130706433`、`0x7f.1` 这类纯数字写法也不行）；规则的 `source` ≤60 字、`note` ≤60 字；源的 `title` ≤200 字、`category` ≤30 字、`xmlUrl` ≤500 字；完整约束以 `scripts/validate_preferences.py` 为准。
+限制：规则最多 50 条、偏好最多 20 条；`keywords` 1–10 个、每个 ≤30 字；`delta` 只能是 `5/10/20/-5/-10/-20/"block"`；`text` ≤200 字；`xmlUrl` 必须是 http/https 链接，且 `sources/add/` 里的不能指向本机或内网（`localhost`、`*.local`、`*.internal`、私网/回环/链路本地 IP，`2130706433`、`0x7f.1` 这类纯数字写法也不行），也不能含用户名、反斜杠、`%` 编码、空白或非 ASCII 字符（国际化域名写成 `xn--` 形式），不能用 IPv6 字面量或没有点的主机名（如 `redis`）；规则的 `source` ≤60 字、`note` ≤60 字；源的 `title` ≤200 字、`category` ≤30 字、`xmlUrl` ≤500 字；完整约束以 `scripts/validate_preferences.py` 为准。
 
 ## 请求 → 文件的映射
 

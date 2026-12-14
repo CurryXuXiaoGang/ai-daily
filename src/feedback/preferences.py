@@ -22,6 +22,8 @@ MAX_PREFERENCES = 20
 MAX_KEYWORDS = 10
 DELTAS = {5, 10, 20, -5, -10, -20}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
+LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal")
+NUMERIC_LABEL_RE = re.compile(r"^(0x[0-9a-f]+|[0-9]+)$")
 IGNORED_NAMES = {".gitkeep"}
 ROOT_ALLOWED = {"README.md"}
 
@@ -59,20 +61,16 @@ def _str(data: Dict, key: str, max_len: int, *, required: bool = True, default: 
     return value
 
 
-LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal")
-NUMERIC_LABEL_RE = re.compile(r"^(0x[0-9a-f]+|[0-9]+)$")
-
-
 def _is_public_host(host: str) -> bool:
     host = host.lower().rstrip(".")
-    if host == "localhost" or host.endswith(LOCAL_HOST_SUFFIXES):
+    # 无点主机名会被 VPC 搜索域补全成内部地址；IPv6 字面量有多种嵌入 IPv4 的写法，真实订阅源不用
+    if ":" in host or "." not in host or host.endswith(LOCAL_HOST_SUFFIXES):
         return False
     try:
         return ipaddress.ip_address(host).is_global
     except ValueError:
         pass
-    # 2130706433、0x7f.1、127.1 这类写法 ipaddress 不认，系统解析器却会当成 IPv4，
-    # 且 0177.0.0.1 在 macOS 与 Linux 上解释不同，所以非标准点分十进制的纯数字主机名一律拒绝
+    # 2130706433、0x7f.1、127.1 这类写法 ipaddress 不认，系统解析器却当 IPv4，且各系统解释不同
     return not all(NUMERIC_LABEL_RE.match(label) for label in host.split("."))
 
 
@@ -81,8 +79,20 @@ def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PreferenceError(f"{key} 必须是 http/https 链接")
-    if public_only and not _is_public_host(parsed.hostname or ""):
-        raise PreferenceError(f"{key} 不能指向本机或内网地址")
+    if public_only:
+        authority = parsed.netloc
+        if (
+            not authority.isascii()
+            or " " in value
+            or not value.isprintable()
+            or any(char in authority for char in "\\%@")
+        ):
+            raise PreferenceError(
+                f"{key} 的主机部分只能是纯 ASCII，不能含用户名、反斜杠、% 编码或空白"
+                "（国际化域名请写 xn-- 形式）"
+            )
+        if not _is_public_host(parsed.hostname or ""):
+            raise PreferenceError(f"{key} 不能指向本机或内网地址")
     return value
 
 

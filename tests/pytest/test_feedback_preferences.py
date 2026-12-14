@@ -1,8 +1,10 @@
 """偏好 schema、扫描与加载器测试"""
 
 import json
+from urllib.parse import urlparse
 
 import pytest
+from yarl import URL
 
 from src.feedback.preferences import (
     MAX_PREFERENCES,
@@ -160,11 +162,50 @@ def test_source_add_rejects_ambiguous_numeric_hosts(url):
 @pytest.mark.parametrize(
     "url",
     [
+        "http://１２７.０.０.１/rss",
+        "http://127。0。0。1/rss",
+        "http://ⓛocalhost/rss",
+        "http://127.0.0.1\\@evil.com/rss",
+        "http://evil.com\\@127.0.0.1/rss",
+        "http://127.0.0.1:80\\@xcancel.com/rss",
+        "http://%31%32%37.0.0.1/xcancel.com",
+        "http://user:pw@example.com/rss",
+        "http://exa mple.com/rss",
+    ],
+)
+def test_source_add_rejects_hosts_that_parsers_could_read_differently(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://:80/rss",
+        "http://redis/rss",
+        "http://metadata:8080/computeMetadata/v1/",
+        "http://0/rss",
+        "http://[::127.0.0.1]/rss",
+        "http://[64:ff9b::7f00:1]/rss",
+        "http://[2002:7f00:1::]/rss",
+        "http://[2606:4700:4700::1111]/rss",
+    ],
+)
+def test_source_add_rejects_hosts_without_a_dot_and_ipv6_literals(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
         "https://xcancel.com/karpathy/rss",
+        "https://example.com./rss",
+        "https://example.com/订阅.xml?next=%E8%AE%A2",
+        "https://xn--fiq228c.cn/rss",
         "https://bad.cafe/rss",
         "https://123.example.com/rss",
         "https://1password.com/rss",
-        "http://[2606:4700:4700::1111]/rss",
         "https://localhost.example.com/rss",
         "https://internal.example.com/rss",
         "https://mylocal.com/rss",
@@ -175,6 +216,20 @@ def test_source_add_rejects_ambiguous_numeric_hosts(url):
 )
 def test_source_add_still_accepts_public_hosts(url):
     assert validate_item("source_add", {"title": "t", "xmlUrl": url})["xmlUrl"] == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://xcancel.com/karpathy/rss",
+        "http://8.8.8.8:8080/feed",
+        "https://example.com/订阅.xml?next=%E8%AE%A2",
+        "https://rsshub.bestblogs.dev/youtube/channel/UCswG6FSbgZjbWtdf_hMLaow",
+    ],
+)
+def test_accepted_source_url_has_the_same_host_for_the_validator_and_aiohttp(url):
+    validate_item("source_add", {"title": "t", "xmlUrl": url})
+    assert urlparse(url).hostname == URL(url).host
 
 
 def test_source_block_needs_only_url():
