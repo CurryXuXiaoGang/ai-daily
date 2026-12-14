@@ -1,15 +1,15 @@
 # AI 每日资讯推送系统
 
-AI 驱动的 RSS 新闻聚合与推送系统，支持 400+ 信息源，使用 LLM 智能评分筛选，定时推送到 Discord/企业微信。
+AI 驱动的 RSS 新闻聚合与推送系统，支持 400+ 信息源，使用 LLM 智能评分筛选，定时推送到 Discord/飞书。
 
-当前阶段：MVP 已完成，支持 RSS 抓取、LLM 评分、定时推送、即时推送。
+当前阶段：已上线运行。支持 RSS 抓取、LLM 评分、定时推送、即时推送，早报含 GitHub / Hacker News / 洞察三个扩展板块，另有 Discord 回复反馈（经 issue + PR 调整偏好）和 Fargate 云端部署。
 
 ## 技术栈
 
-- 语言：Python 3.10+
+- 语言：Python 3.12+
 - 框架：asyncio
-- 依赖：feedparser, aiohttp, croniter, openai
-- 构建：pip
+- 依赖：见 `pyproject.toml`
+- 包管理：uv（`pyproject.toml` + `uv.lock`）；Docker 镜像内用 pip 安装 `requirements.txt`
 - 测试：pytest
 
 ## 开发规则
@@ -25,4 +25,5 @@ AI 驱动的 RSS 新闻聚合与推送系统，支持 400+ 信息源，使用 LL
 - 技术架构 → [docs/tech-spec.md](docs/tech-spec.md)
 - 开发计划 → [docs/plan.md](docs/plan.md)
 - 早报扩展板块设计（GitHub / HN / 洞察）→ [docs/extra-sections-design.md](docs/extra-sections-design.md)
+- agent 处理 issue 的约定 → [docs/agent-playbook.md](docs/agent-playbook.md)
 - 实施计划归档 → [docs/superpowers/plans/](docs/superpowers/plans/)

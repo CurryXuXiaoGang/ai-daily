@@ -146,7 +146,7 @@ systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装�
 └── journald-dnews.conf.tmpl    journald 命名空间 dnews 的日志保留 drop-in
 
 config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;唯一可热改的运行配置
-prompts/                   LLM 提示词文本;score / immediate_push / digest 各自独立文件
+prompts/                   LLM 提示词(`*.md`),每个环节一个文件;路径由 config.json 的 `llm.prompts` 指定,键名见 `config.json.example`
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
 preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
 deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudFormation 模板(目标仓库由参数 IssueRepo 指定,当前是本仓库)
@@ -312,7 +312,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 ## 扩展指南
 
 - **新推送平台**：在 `src/push/` 新建文件，继承 `PushPlatform`，在工厂注册
-- **新评分维度**：编辑 `prompts/score.txt`，调整评分标准
+- **新评分维度**：编辑 `prompts/score_batch.md`，调整评分标准
 - **新 RSS 源**：编辑 `config.json` 的 `sources.add` / `sources.block` / `sources.block_domains`，无需修改 OPML
 
 ## 测试
