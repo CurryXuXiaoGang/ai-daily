@@ -205,6 +205,15 @@ def extract_push_time(filepath: str) -> Optional[datetime]:
         return None
 
 
+def parse_time_to_local(time_str: str, config: Dict = None) -> Optional[datetime]:
+    """解析时间字符串为配置时区的datetime"""
+    try:
+        dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
+        return dt.astimezone(get_timezone(config))
+    except (ValueError, TypeError):
+        return None
+
+
 def read_entries(filepath: str) -> List[Dict]:
     """读取fetch文件，返回entries列表"""
     path = Path(filepath)
