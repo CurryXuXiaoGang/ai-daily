@@ -63,6 +63,7 @@
 | 新增订阅源地址的 SSRF 防护 | 在偏好校验里拒绝本机与内网地址,只对 `sources/add/` 生效(`sources/block/` 不会被抓取)。地址部分只允许纯 ASCII、不含用户名/反斜杠/`%`/空白,不允许 IPv6 字面量和无点主机名;拒绝 `localhost`、`*.local`、`*.internal`、非公网 IPv4 以及 `2130706433`、`0x7f.1` 这类数字写法。不做 DNS 解析 | issue 请求可以让 agent 加一个订阅源,合并后 Fargate 里的 fetch 会去抓它并把响应交给 LLM,`http://169.254.169.254/` 之类地址原本能通过。**校验器与真正发请求的库必须读出同一个主机**:`urlparse` 与 yarl/requests 对全角数字、`\`、`%` 编码的理解不同,光判断 IP 段会被绕过,所以收紧到只剩两者一致的写法。比最初确认的"拒绝内网"更严,代价是带用户名的 URL 与中文域名(要写成 `xn--` 形式)不能再新增,已经用户确认。局限:解析到内网的域名、公网重定向到内网拦不住,要补得在 `fetcher.py` 的连接阶段做 |
 | LLM 请求的超时、重试与报错文本 | 新增可选配置 `llm.timeout_seconds`(默认 120,正数)与 `llm.max_retries`(默认 3,不小于 0 的整数)。HTTP 429/500/502/503/504、请求超时、连接错误按 1、2、4… 秒退避重试(单次最多 30 秒,不加抖动、不读 `Retry-After`);其余 4xx 立即失败;200 但内容不是预期 JSON 不重试。报错文本只含状态码与标准短语(超时和连接错误只含类型名与重试次数),不含响应体、URL、主机名。标准短语取自 Python 标准库 `http.HTTPStatus`,**不用服务端响应行里的 reason**:它可以是任意文字,网关能在里面塞登录地址或 token(用真实 aiohttp 复现过);未知状态码只写数字 | 原来 `call_llm` 没有可配置的超时(靠 aiohttp 默认的 5 分钟)也不重试,一次 429 或网关抖动就让整批评分失败;错误文本把响应体原样带上,`notify_llm_errors` 再原样发到 Discord / 飞书频道,网关的登录页或 token 会出现在聊天里。`aiohttp.ContentTypeError` 的文字里还带请求 URL,同样会泄露。代价:最坏情况一次调用要等 `timeout × (重试次数 + 1)` 加等待时间(默认约 8 分钟);超时后服务端可能已经处理了请求,重试会让同一个 prompt 被计费两次(用真实 aiohttp 实测过,服务端收到 2 次请求);排查时看不到响应体,只能看状态码 |
 | 领域术语统一 | 根目录 `GLOSSARY.md`:中文为主,只写词义、不写代码标识符与文件路径,每个词用 `_Avoid_` 列出不再使用的叫法。**不改代码里的命名**,撞名的地方只在术语表里区分,代码命名债记在下面的进度里 | 同一个概念有多个叫法(订阅源 / 信息源 / RSS 源;洞察板块有四种叫法),同一个词又有多个意思(`notify`、`source`、`push`),文档、提示词和用户可见文字里混用,新人和 agent 容易误解。改代码命名牵涉面大(文件名、函数名、测试、数据文件),应该单独决定,这次只统一语言 |
+| agent skills 的配置 | 用 `/setup-matt-pocock-skills` 配置:issue 放本仓库的 GitHub Issues(公开),分诊标签用默认的五个角色,单一上下文(`GLOSSARY.md`,`docs/adr/` 按需建)。配置写在 `docs/agents/`,入口是 `CLAUDE.md` 末尾的 `## Agent skills` 块。**完整 spec 是例外**:仍按 `AGENTS.md` 写进 `docs/specs/NNN-<name>.md` 并等批准,不用 `/to-spec` 默认的"发成 GitHub issue";`/to-tickets` 的 ticket 与 `/triage` 的 issue 照常用 GitHub issue | skills 需要知道 issue 在哪、标签叫什么。`AGENTS.md` 的流程是用户自己定的,不应被工具默认值悄悄覆盖(备选:以后完整 spec 也发成 issue 并改 `AGENTS.md`,没采用)。新建的 4 个标签(`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`)与 agent 手册里的 `status:needs-info` 是两套,已在 `triage-labels.md` 里区分;外部 agent 只认 `project:ai-daily`,skill 建的 issue 不带这个标签 |
 
 ## 开发进度
 
@@ -112,6 +113,12 @@
   - **代码命名债**(按约定不改,只记录):`notify` 同时指即时推送的存档(`notify-*.md`、`save_notify_file`)和 LLM 出错的异常通知(`notify_llm_errors`),是调查里最危险的撞名;`source` 既是条目上的"来源订阅源名"字段,又是配置里的订阅源列表 `sources`;`push` 同时是发送动作、`push job`、`push-*.md` 文件和配置段 `push`;`Preferences.preferences` 只装偏好段落,却与整个偏好体系同名;`main.py` 的日志里"条目"和"消息"混用。要改的话,先决定改哪一个,再单独开 PR
   - 用户可见、不宜改名的叫法:推送标题里的"快讯""每日精选""晚报",洞察板块的标题"今日洞察"
   - 没做:其他文档里的旧叫法(例如 `docs/extra-sections-design.md` 里的"行业洞察"、README 里的"跨板块洞察""洞察段")没有批量替换,以后新增和修改文档时按术语表来;没有在 `CLAUDE.md` 的开发规则里加"改动领域概念要同步术语表"这一条,等你决定
+- ✅ 配置 Matt Pocock 的 skills(`/setup-matt-pocock-skills`)
+  - 新增 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md`,`CLAUDE.md` 末尾加 `## Agent skills` 块;在 GitHub 仓库里创建了 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human` 四个标签(`wontfix` 本来就有),用 `gh label list` 确认
+  - 探索结果:GitHub 公开仓库、Issues 已开启、单一上下文、`CLAUDE.md` 与 `AGENTS.md` 都存在(按规则编辑 `CLAUDE.md`)、triage skill 已安装。`gh` 是 2.92.0,低于原生 `--parent` / `--blocked-by` 所需的 2.94,设置子 issue 与阻塞关系走模板里的 `gh api` 老写法
+  - 与 `AGENTS.md` 的冲突:`/to-spec` 默认把 spec 发成公开的 GitHub issue,而 `AGENTS.md` 要求完整 spec 写进 `docs/specs/` 并等批准。选了保留 `AGENTS.md`,在 `docs/agents/issue-tracker.md` 里写明例外
+  - 没验证的:外部 DeepSeek harness agent 的实现不在本仓库,不能保证它不监听 `ready-for-agent`(仓库里没有任何自动化引用它);这些 skill 本身(`/to-tickets`、`/triage`)还没有实际跑过
+  - 没做:没建 `docs/adr/`(按需);没建 `wayfinder:*` 标签(用到 `/wayfinder` 时再建);没改 `AGENTS.md`
 
 **2026-12-13**
 
