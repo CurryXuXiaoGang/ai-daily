@@ -351,7 +351,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `max_prompt_chars` | number | 单次 prompt 最大字符数，用于分批控制 |
 | `max_concurrent_batches` | number | 最大并发批次数 |
 | `timeout_seconds` | number | 可选，默认 120。单次 LLM 请求的超时（秒），必须是正数；超时算一次失败并重试 |
-| `max_retries` | number | 可选，默认 3，必须是不小于 0 的整数，`0` 表示不重试。遇到 HTTP 429、500、502、503、504、请求超时和连接错误时重试，间隔 1、2、4… 秒、单次最多 30 秒；其他 4xx（如 401 密钥错、402 余额不足）立即失败。报错文本只含状态码和短语，不含响应体和地址，避免网关登录页或 token 被发到推送频道。最坏情况一次调用要等 `timeout_seconds × (max_retries + 1)` 加上等待时间 |
+| `max_retries` | number | 可选，默认 3，必须是不小于 0 的整数，`0` 表示不重试。HTTP 429、5xx、请求超时和连接错误按 1、2、4… 秒（单次最多 30 秒）退避重试，其他 4xx 立即失败。超时后服务端可能已处理了请求，重试会让同一个 prompt 被计费两次；最坏情况一次调用要等 `timeout_seconds × (max_retries + 1)` 加等待时间 |
 | `prompts` | object | 各环节提示词的文件路径，键为 `score_batch`、`immediate_push`、`digest`、`section_github`、`section_hackernews_select`、`section_hackernews`、`insights`、`feedback_classify`，值都是 `prompts/` 下的 `.md` 文件，见 `config.json.example` |
 
 ### push —— 推送平台配置

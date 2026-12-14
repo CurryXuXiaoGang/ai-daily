@@ -6,6 +6,7 @@ import os
 import re
 import threading
 from datetime import datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -169,12 +170,16 @@ class _BadResponseError(Exception):
 
 
 class _HttpStatusError(Exception):
-    """只保留状态码与标准短语，不带响应体：网关页面里可能有 SSO 地址或 token"""
+    """短语取自标准库而非服务端的 reason，响应体也不带：二者都可能被网关塞进 SSO 地址或 token"""
 
-    def __init__(self, status: int, reason: Optional[str]):
+    def __init__(self, status: int):
         super().__init__(status)
         self.status = status
-        self.description = f"HTTP {status} {reason or ''}".strip()
+        try:
+            phrase = HTTPStatus(status).phrase
+        except ValueError:
+            phrase = ""
+        self.description = f"HTTP {status} {phrase}".strip()
 
 
 def _request_limits(config: Dict) -> Tuple[float, int]:
@@ -223,13 +228,14 @@ async def call_llm(
         async with aiohttp.ClientSession() as session:
             async with session.post(url, headers=headers, json=payload) as resp:
                 if resp.status != 200:
-                    raise _HttpStatusError(resp.status, resp.reason)
+                    raise _HttpStatusError(resp.status)
                 try:
                     data = await resp.json()
                     return data["choices"][0]["message"]["content"]
                 except (aiohttp.ClientError, ValueError, LookupError, TypeError):
                     raise _BadResponseError() from None
 
+    failure = ""
     for attempt in range(max_retries + 1):
         if attempt:
             await asyncio.sleep(min(2 ** (attempt - 1), MAX_BACKOFF_SECONDS))

@@ -9,6 +9,10 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch, AsyncMock, MagicMock
 
+import aiohttp
+from multidict import CIMultiDict, CIMultiDictProxy
+from yarl import URL
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from llm import (
@@ -387,6 +391,25 @@ class TestCallLlmRetries:
         assert sleeps == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status, expected",
+        [
+            (401, "LLM API错误: HTTP 401 Unauthorized"),
+            (503, "LLM API错误: HTTP 503 Service Unavailable"),
+            (599, "LLM API错误: HTTP 599"),
+        ],
+    )
+    async def test_status_text_never_comes_from_the_server_reason_phrase(
+        self, sleeps, status, expected
+    ):
+        # 响应行里的 reason 由服务端随意填写，网关可以在这里塞登录地址或 token
+        reason = "token=abc123 https://sso.internal.example/login"
+        _ScriptedSession.outcomes = [_ScriptedResp(status, reason)]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_retries": 0})
+        assert str(err.value) == expected
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
     async def test_transient_statuses_are_retried(self, sleeps, status):
         _ScriptedSession.outcomes = [
@@ -413,8 +436,6 @@ class TestCallLlmRetries:
 
     @pytest.mark.asyncio
     async def test_connection_errors_are_retried_and_do_not_leak_the_host(self, sleeps):
-        import aiohttp
-
         refused = aiohttp.ClientConnectionError("Cannot connect to host sso.internal.example:443")
         _ScriptedSession.outcomes = [refused, refused]
         with pytest.raises(RuntimeError) as err:
@@ -425,10 +446,6 @@ class TestCallLlmRetries:
 
     @pytest.mark.asyncio
     async def test_a_200_with_an_html_page_fails_without_leaking_the_url(self, sleeps):
-        import aiohttp
-        from multidict import CIMultiDict, CIMultiDictProxy
-        from yarl import URL
-
         login = URL("https://sso.internal.example/login")
         info = aiohttp.RequestInfo(login, "POST", CIMultiDictProxy(CIMultiDict()), login)
         html = aiohttp.ContentTypeError(info, (), message="unexpected mimetype: text/html")
