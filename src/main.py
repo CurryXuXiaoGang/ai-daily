@@ -77,15 +77,6 @@ def now_local(config: Dict = None) -> datetime:
     return datetime.now(get_timezone(config))
 
 
-def parse_time_to_local(time_str: str, config: Dict = None) -> Optional[datetime]:
-    """解析时间字符串为配置时区的datetime"""
-    try:
-        dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
-        return dt.astimezone(get_timezone(config))
-    except (ValueError, TypeError):
-        return None
-
-
 def calculate_push_times(
     cron_list: List[str], offset_days: int = 0, config: Dict = None
 ) -> List[datetime]:
@@ -125,74 +116,6 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
     today_fires = [croniter(c, base).get_next(datetime) for c in cron_list]
     closest = min(today_fires, key=lambda f: abs(now - f))
     return closest == min(today_fires)
-
-
-def collect_entries_for_push(
-    last_push_time: Optional[datetime],
-    context_days: int = 2,
-    min_score: int = 60,
-    data_dir: str = "news-data",
-    rules: Optional[List[Dict]] = None,
-    hot_threshold: int = 90,
-) -> tuple[List[Dict], List[Dict]]:
-    """
-    收集推送所需的条目，返回 (待推送条目, 上下文条目)
-
-    逻辑：
-    1. 获取 context_days 天内的所有条目
-    2. 按 min_score 过滤
-    3. push_time = max(last_push_time, now - 24h)
-    4. 晚于 push_time 的 → 待推送条目
-    5. 早于 push_time 的 → 上下文条目（用于LLM去重参考）
-    """
-    tz = get_timezone()
-    now = datetime.now(tz)
-
-    # 获取 context_days 天的所有条目
-    all_entries = []
-    today = now.date()
-    for i in range(context_days):
-        d = today - timedelta(days=i)
-        fetch_file = get_fetch_file(d, data_dir)
-        for entry in read_entries(fetch_file):
-            all_entries.append(entry)
-
-    print(
-        f"📋 收集总条目: {len(all_entries)} 条 , context_days: {context_days}, min_score:{min_score}"
-    )
-
-    # 按用户反馈规则调分（读时视图，不改写磁盘上的原始分）
-    all_entries = adjust_scores(all_entries, rules, hot_threshold)
-
-    # 按 min_score 过滤
-    qualified_entries = [e for e in all_entries if (e.get("score") or 0) >= min_score]
-    print(f"📋 过滤后条目: {len(qualified_entries)} 条 ")
-
-    # 计算推送时间边界：max(last_push_time, now - 24h)
-    past_24h = now - timedelta(hours=24)
-    push_cutoff = (
-        last_push_time if last_push_time and last_push_time > past_24h else past_24h
-    )
-
-    print(f"推送时间边界: {push_cutoff.strftime('%Y-%m-%d %H:%M:%S')}")
-
-    # 分割条目
-    to_push = []
-    context = []
-    # context 只供 LLM 做去重/历史参考,不需要 content/link/fetched_at 等大字段
-    CONTEXT_FIELDS = ("title", "source", "score", "summary", "tags", "published")
-
-    for entry in qualified_entries:
-        entry_time = parse_time_to_local(entry.get("fetched_at", ""))
-        if entry_time and entry_time > push_cutoff:
-            to_push.append(entry)
-        else:
-            context.append({k: entry.get(k) for k in CONTEXT_FIELDS})
-
-    # 上下文按分数排序，取前50
-    context = sorted(context, key=lambda x: x.get("score", 0), reverse=True)[:50]
-
-    return to_push, context
 
 
 async def run_fetch_job(config: Dict):
