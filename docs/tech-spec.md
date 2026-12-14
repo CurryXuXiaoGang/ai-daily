@@ -270,6 +270,29 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 - Lightsail 的 `dnews-feedback-sync.timer` 每 10 分钟下载 S3 的 `fetch-*.json`（来源反查要读）并 `git pull`；仅当 `src/`、`prompts/`、依赖文件变化时标记重启，`preferences/` 变化不用重启。
 - 已知限制：Scheduler 不检查上一次任务是否还在跑，fetch 超过调度间隔才会重叠。
 
+## 监控与故障 issue
+
+云端 fetch / push 任务失败时，自动在本仓库建**故障 issue**，交给 agent 修。设计、验收与已接受的风险见 `docs/specs/001-cloudwatch-fault-issues.md`，术语见 `GLOSSARY.md`。
+
+状态：watcher 栈（`deploy/log-watch/`，PR-C）尚未落地；落地并部署之前不会自动建故障 issue。PR-C 合并时更新本节与 `docs/plan.md`。
+
+```
+Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志流
+  → /ecs/ai-daily 上的 Subscription Filter（含 `❌` 或 `Traceback`，`⚠️` 不触发）把命中行推给 watcher Lambda
+  → watcher 取同一日志流的上下文、脱敏、算指纹
+  → watcher 同步调用 issue-intake（project=ai-daily，source=cloudwatch）
+  → 建出带 `project:ai-daily` + `source:cloudwatch` 的故障 issue → agent 按手册修
+```
+
+架构层关键约束：
+
+- **只覆盖"任务失败"**：`❌`（整个任务失败）与 `Traceback`（未捕获异常）。单个订阅源抓取失败（`⚠️`）、评分与板块的降级错误（已有异常通知）、"一行日志都没有"、Lightsail 上的反馈服务（日志在 journald）都不在范围内
+- **正文自带上下文**：agent 只读 issue 正文、没有 AWS 权限，所以 watcher 把同一日志流里失败前后的日志（约 50 行、≤4000 字符）脱敏后放进 issue。仓库公开，脱敏要覆盖 Webhook、带 token 的 URL、`Bearer`、`sk-…`、AWS 密钥与账号 ID、ARN、私网 IP 与内部主机名
+- **去重 key 带日期**：`<job>:<指纹>:<UTC 日期>`。intake 的去重搜索不限定 `is:open`，只放指纹会让"修好后复发"被永久吞掉；代价是没修好的 bug 每天冒一个新 issue
+- **手动部署**：watcher 栈与 `curry-issue-intake` 栈都是手动部署（CI 的角色没有建 Lambda 与 `PutSubscriptionFilter` 的权限）；部署 watcher 栈就是开，删掉就是关，必须在 agent 手册和 EC2 上的 agent 改好之后再部署，否则 agent 只会回复"需要人工处理"
+- **agent 的权限**：故障 issue 允许改 `src/`、`tests/`（须先写复现测试），不碰 `deploy/`、`.github/`、`preferences/`；只开 PR、不合并。日志片段是外部文本，agent 只当数据，不额外加 CI 路径守卫，靠手册约束、PR 由用户审并合并、PR 上的 pytest 与 `validate-preferences` 检查兜底。约定见 `docs/agent-playbook.md`
+- **应用侧**：只在 `cmd_fetch` / `cmd_push` 失败时先打 traceback（见「云端部署形态」）
+
 ## systemd 部署形态
 
 ### 文件落点
