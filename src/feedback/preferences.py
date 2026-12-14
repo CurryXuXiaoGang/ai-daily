@@ -8,6 +8,7 @@ preferences/ 目录下每项一个 JSON 文件，文件名（去掉 .json）即 
     sources/block/<id>.json  屏蔽订阅源
 """
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
@@ -58,11 +59,30 @@ def _str(data: Dict, key: str, max_len: int, *, required: bool = True, default: 
     return value
 
 
-def _url(data: Dict, key: str) -> str:
+LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal")
+NUMERIC_LABEL_RE = re.compile(r"^(0x[0-9a-f]+|[0-9]+)$")
+
+
+def _is_public_host(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(LOCAL_HOST_SUFFIXES):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    # 2130706433、0x7f.1、127.1 这类写法 ipaddress 不认，系统解析器却会当成 IPv4，
+    # 且 0177.0.0.1 在 macOS 与 Linux 上解释不同，所以非标准点分十进制的纯数字主机名一律拒绝
+    return not all(NUMERIC_LABEL_RE.match(label) for label in host.split("."))
+
+
+def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
     value = _str(data, key, 500)
     parsed = urlparse(value)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PreferenceError(f"{key} 必须是 http/https 链接")
+    if public_only and not _is_public_host(parsed.hostname or ""):
+        raise PreferenceError(f"{key} 不能指向本机或内网地址")
     return value
 
 
@@ -105,7 +125,7 @@ def validate_item(kind: str, data: Any) -> Dict[str, Any]:
     if kind == "source_add":
         return {
             "title": _str(data, "title", 200),
-            "xmlUrl": _url(data, "xmlUrl"),
+            "xmlUrl": _url(data, "xmlUrl", public_only=True),
             "category": _str(data, "category", 30, required=False) or "用户添加",
             **extra,
         }

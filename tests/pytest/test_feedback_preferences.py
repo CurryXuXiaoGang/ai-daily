@@ -87,9 +87,104 @@ def test_source_add_defaults_category_and_checks_url():
             validate_item("source_add", bad)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/rss",
+        "http://10.0.0.5/feed",
+        "http://172.16.0.1/rss",
+        "http://192.168.1.1:8080/rss",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0/rss",
+        "http://100.64.0.1/rss",
+        "http://user@127.0.0.1/rss",
+    ],
+)
+def test_source_add_rejects_local_and_private_ipv4(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost/rss",
+        "http://LOCALHOST:8000/rss",
+        "http://localhost./rss",
+        "http://app.localhost/rss",
+        "http://printer.local/rss",
+        "http://metadata.internal/computeMetadata/v1/",
+        "http://db.corp.INTERNAL./rss",
+    ],
+)
+def test_source_add_rejects_local_hostnames(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[::1]/rss",
+        "http://[::]/rss",
+        "http://[fd00::1]:8080/rss",
+        "http://[fe80::1]/rss",
+        "http://[fe80::1%25eth0]/rss",
+        "http://[::ffff:10.0.0.1]/rss",
+        "http://[::ffff:127.0.0.1]/rss",
+        "http://[::ffff:a9fe:a9fe]/rss",
+    ],
+)
+def test_source_add_rejects_local_and_private_ipv6(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://2130706433/rss",
+        "http://0x7f000001/rss",
+        "http://0x7f.1/rss",
+        "http://127.1/rss",
+        "http://169.254.43518/latest/meta-data/",
+        "http://0177.0.0.1/rss",
+        "http://010.0.0.1/rss",
+    ],
+)
+def test_source_add_rejects_ambiguous_numeric_hosts(url):
+    with pytest.raises(PreferenceError):
+        validate_item("source_add", {"title": "t", "xmlUrl": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://xcancel.com/karpathy/rss",
+        "https://bad.cafe/rss",
+        "https://123.example.com/rss",
+        "https://1password.com/rss",
+        "http://[2606:4700:4700::1111]/rss",
+        "https://localhost.example.com/rss",
+        "https://internal.example.com/rss",
+        "https://mylocal.com/rss",
+        "http://1.1.1.1/rss",
+        "http://8.8.8.8:8080/feed",
+        "https://rsshub.bestblogs.dev/youtube/channel/UCswG6FSbgZjbWtdf_hMLaow",
+    ],
+)
+def test_source_add_still_accepts_public_hosts(url):
+    assert validate_item("source_add", {"title": "t", "xmlUrl": url})["xmlUrl"] == url
+
+
 def test_source_block_needs_only_url():
     item = validate_item("source_block", {"xmlUrl": "http://x.com/rss"})
     assert item == {"title": "", "xmlUrl": "http://x.com/rss"}
+
+
+def test_source_block_may_name_a_local_address_because_it_is_never_fetched():
+    item = validate_item("source_block", {"xmlUrl": "http://10.0.0.5/rss"})
+    assert item["xmlUrl"] == "http://10.0.0.5/rss"
 
 
 def test_missing_directory_is_empty(tmp_path):
