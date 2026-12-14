@@ -120,12 +120,21 @@ def find_existing(token, repo, key):
     return None
 
 
+def _code_fence(text):
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def build_body(p):
     parts = []
     if p["summary"]:
         parts.append(f"**摘要**：{p['summary']}")
-    quoted = "\n".join(f"> {line}" for line in p["text"].splitlines()) or "> "
-    parts.append(f"**原话**：\n{quoted}")
+    if p["source"] == "cloudwatch":
+        fence = _code_fence(p["text"])
+        parts.append(f"**日志片段**：\n{fence}\n{p['text']}\n{fence}")
+    else:
+        quoted = "\n".join(f"> {line}" for line in p["text"].splitlines()) or "> "
+        parts.append(f"**原话**：\n{quoted}")
     reply = p["context"].get("reply") or {}
     sources = reply.get("sources") or []
     links = reply.get("links") or []

@@ -1,6 +1,6 @@
 # issue-intake Lambda
 
-把请求落成 GitHub issue，目标仓库由栈参数 `IssueRepo` 指定（ai-daily 当前用本仓库 `CurryXuXiaoGang/ai-daily`，公开）。接口与项目无关：ai-daily 的反馈服务以 `project=ai-daily`、`source=discord` 调用；将来 CloudWatch 自动建 issue 可以用 `source=cloudwatch` 调用同一个函数。
+把请求落成 GitHub issue，目标仓库由栈参数 `IssueRepo` 指定（ai-daily 当前用本仓库 `CurryXuXiaoGang/ai-daily`，公开）。接口与项目无关：ai-daily 的反馈服务以 `project=ai-daily`、`source=discord` 调用；CloudWatch 自动建 issue 以 `project=ai-daily`、`source=cloudwatch` 调用同一个函数，正文渲染成日志片段。
 
 ## 契约
 
@@ -13,12 +13,17 @@
 | `dedupe_key` | 匹配 `^[A-Za-z0-9._:/-]{1,200}$`，同一个 key 只会建一次 issue |
 | `title` | 必填，≤80 字 |
 | `summary` | 可选，≤300 字 |
-| `text` | 必填，≤4000 字（用户原话） |
+| `text` | 必填，≤4000 字（`source=discord` 时是用户原话，`source=cloudwatch` 时是日志片段） |
 | `context` | 对象，序列化后 ≤8 KB |
 
 响应：成功 `{"ok": true, "issue_number": 12, "issue_url": "...", "duplicate": false}`；失败 `{"ok": false, "error": "..."}`。
 
 issue 标题是 `[<project>] <title>`，标签是 `project:<project>` 和 `source:<source>`，正文末尾有一行 `dedupe-key: <key>` 和一段机器可读注释 `<!-- curry-issue:v1 {...} -->`，agent 从中读取结构化上下文。
+
+正文按 `source` 渲染 `text`：
+
+- `source=cloudwatch`：小标题是 `**日志片段**`，`text` 放进代码围栏；围栏的反引号数比 `text` 里最长的连续反引号串多一个（至少 3 个），日志内容不会截断围栏。
+- 其他 `source`：小标题是 `**原话**`，`text` 逐行渲染成 `> ` 引用块。
 
 ## 权限
 
