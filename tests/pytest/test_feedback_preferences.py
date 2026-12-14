@@ -286,6 +286,7 @@ def test_invalid_files_are_skipped_with_warning(tmp_path, capsys):
     assert "⚠️ 偏好文件问题:" in out and "r-bad.json" in out and "r-worse.json" in out
 
 
+# 5000 位超过 Python 默认的 4300 位整数转换上限，10 万层嵌套超过默认递归深度
 @pytest.mark.parametrize(
     "content",
     [
@@ -301,7 +302,18 @@ def test_unreadable_files_are_skipped_with_warning(tmp_path, capsys, content):
     (tmp_path / "sources" / "add" / "s-bad.json").write_bytes(content)
     prefs = load_preferences(root)
     assert [s["id"] for s in prefs.sources_add] == ["s-test-1"]
-    assert "s-bad.json" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "⚠️ 偏好文件问题:" in out and "s-bad.json" in out
+
+
+def test_warning_about_unencodable_content_does_not_crash_the_loader(tmp_path, capsys):
+    root = write_preferences(tmp_path, rules=[rule(["ok"], 10)])
+    (tmp_path / "rules" / "r-bad.json").write_bytes(
+        b'{"keywords": ["a"], "delta": 10, "\\ud800bad": 1}'
+    )
+    prefs = load_preferences(root)
+    assert [r["id"] for r in prefs.score_rules] == ["r-test-1"]
+    assert "r-bad.json" in capsys.readouterr().out
 
 
 def test_block_wins_over_add_for_same_url(tmp_path, capsys):

@@ -99,6 +99,11 @@ def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
     return value
 
 
+def _printable(message: str) -> str:
+    # 文件名或键名里的孤立代理字符无法编码成 UTF-8，直接 print 会让加载器自己崩溃
+    return message.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _issue(data: Dict) -> Dict:
     value = data.get("source_issue")
     if value is None:
@@ -213,7 +218,7 @@ def scan_preferences(root) -> Tuple[Dict[str, List[Dict]], List[str]]:
         errors.append(f"规则数量 {len(items['rule'])} 超过上限 {MAX_RULES}")
     if len(items["pref"]) > MAX_PREFERENCES:
         errors.append(f"偏好数量 {len(items['pref'])} 超过上限 {MAX_PREFERENCES}")
-    return items, errors
+    return items, [_printable(message) for message in errors]
 
 
 @dataclass
