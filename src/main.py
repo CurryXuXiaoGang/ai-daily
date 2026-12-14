@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+import traceback
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List
 
@@ -509,6 +510,7 @@ async def cmd_fetch(config: Dict) -> int:
         await run_fetch_job(config)
         return 0
     except Exception as e:
+        traceback.print_exc()
         print(f"❌ Fetch 任务失败: {e}")
         return 1
 
@@ -519,6 +521,7 @@ async def cmd_push(config: Dict) -> int:
         await run_push_job(config)
         return 0
     except Exception as e:
+        traceback.print_exc()
         print(f"❌ Push 任务失败: {e}")
         return 1
 

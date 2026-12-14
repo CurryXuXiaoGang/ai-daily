@@ -64,11 +64,15 @@
 | LLM 请求的超时、重试与报错文本 | 新增可选配置 `llm.timeout_seconds`(默认 120,正数)与 `llm.max_retries`(默认 3,不小于 0 的整数)。HTTP 429/500/502/503/504、请求超时、连接错误按 1、2、4… 秒退避重试(单次最多 30 秒,不加抖动、不读 `Retry-After`);其余 4xx 立即失败;200 但内容不是预期 JSON 不重试。报错文本只含状态码与标准短语(超时和连接错误只含类型名与重试次数),不含响应体、URL、主机名。标准短语取自 Python 标准库 `http.HTTPStatus`,**不用服务端响应行里的 reason**:它可以是任意文字,网关能在里面塞登录地址或 token(用真实 aiohttp 复现过);未知状态码只写数字 | 原来 `call_llm` 没有可配置的超时(靠 aiohttp 默认的 5 分钟)也不重试,一次 429 或网关抖动就让整批评分失败;错误文本把响应体原样带上,`notify_llm_errors` 再原样发到 Discord / 飞书频道,网关的登录页或 token 会出现在聊天里。`aiohttp.ContentTypeError` 的文字里还带请求 URL,同样会泄露。代价:最坏情况一次调用要等 `timeout × (重试次数 + 1)` 加等待时间(默认约 8 分钟);超时后服务端可能已经处理了请求,重试会让同一个 prompt 被计费两次(用真实 aiohttp 实测过,服务端收到 2 次请求);排查时看不到响应体,只能看状态码 |
 | 领域术语统一 | 根目录 `GLOSSARY.md`:中文为主,只写词义、不写代码标识符与文件路径,每个词用 `_Avoid_` 列出不再使用的叫法。**不改代码里的命名**,撞名的地方只在术语表里区分,代码命名债记在下面的进度里 | 同一个概念有多个叫法(订阅源 / 信息源 / RSS 源;洞察板块有四种叫法),同一个词又有多个意思(`notify`、`source`、`push`),文档、提示词和用户可见文字里混用,新人和 agent 容易误解。改代码命名牵涉面大(文件名、函数名、测试、数据文件),应该单独决定,这次只统一语言 |
 | agent skills 的配置 | 用 `/setup-matt-pocock-skills` 配置:issue 放本仓库的 GitHub Issues(公开),分诊标签用默认的五个角色,单一上下文(`GLOSSARY.md`,`docs/adr/` 按需建)。配置写在 `docs/agents/`,入口是 `CLAUDE.md` 末尾的 `## Agent skills` 块。**完整 spec 是例外**:仍按 `AGENTS.md` 写进 `docs/specs/NNN-<name>.md` 并等批准,不用 `/to-spec` 默认的"发成 GitHub issue";`/to-tickets` 的 ticket 与 `/triage` 的 issue 照常用 GitHub issue | skills 需要知道 issue 在哪、标签叫什么。`AGENTS.md` 的流程是用户自己定的,不应被工具默认值悄悄覆盖(备选:以后完整 spec 也发成 issue 并改 `AGENTS.md`,没采用)。新建的 4 个标签(`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`)与 agent 手册里的 `status:needs-info` 是两套,已在 `triage-labels.md` 里区分;外部 agent 只认 `project:ai-daily`,skill 建的 issue 不带这个标签 |
+| fetch / push 失败日志 | `cmd_fetch` / `cmd_push` 的 `except` 先 `traceback.print_exc()`（stderr）再打印现有的 `❌ … 任务失败` 行，让 `❌` 行成为失败输出的最后一行；其他 `cmd_*` 不动 | 原先只输出 `str(e)`，agent 只读 issue、没有 AWS 权限，光一行消息定位不了 bug；失败输出进同一个 CloudWatch 日志流，traceback 在前、`❌` 行在最后，上下文都在订阅过滤器命中的行之前。`cmd_feedback` 在 Lightsail（journald），其余是本地调试命令 |
 
 ## 开发进度
 
 **2026-12-14**
 
+- ✅ PR-A：fetch / push 失败时把 traceback 打进日志
+  - `src/main.py` 的 `cmd_fetch` / `cmd_push` 在 `except` 里先调用 `traceback.print_exc()`（stderr），再打印现有 `❌ … 任务失败` 行；其他 `cmd_*` 不变。`docs/tech-spec.md` 的日志一节同步说明
+  - 新增 `tests/pytest/test_main_cmd_failures.py`：先写测试并确认变红（stderr 没有 traceback），改代码后转绿；覆盖 fetch / push 失败时 stderr 含完整 traceback 且 `❌` 行在其后、返回码为 1，以及成功路径不变。全量 `pytest tests/pytest` 747 个通过
 - ✅ 代码审计后的修复 PR1：CI 跑 pytest，并修好 3 个会让 CI 失败或不稳定的测试
   - `TestMainStartup` 的 2 个用例（12-08 已记为已知遗留）：它们是 `main()` 改成 argparse 子命令之前写的，在 async 测试里直接调 `main()`；现在 `main()` 会读 `sys.argv`（pytest 的参数会让它 `SystemExit: 2`），内部还有 `asyncio.run`，无法在已运行的事件循环里调用。改为直接测 `cmd_loop(config)`（"先检查 LLM，失败则不启动循环、返回 1"这个行为本来就在这里），并断言返回码；生产代码不变，测试类改名为 `TestLoopStartup`
   - `TestCalculatePushTimes::test_calculate_with_offset`（12-09 已记为已知遗留）：期望日期按 UTC 算、被测代码按 `timezone_hours`（UTC+8）算，UTC 16:00–24:00 之间两边差一天而失败。GitHub 的 runner 用 UTC 时钟，不修的话加上 CI 后每天约 8 小时会变红。改为按配置的时区算期望日期；`src/` 不变
