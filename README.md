@@ -350,6 +350,8 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `max_tokens` | number | 可选。单次响应的最大输出 token。未设置时由服务端决定默认值——部分网关默认仅 4096，批量评分会被截断（`finish_reason=length`）导致解析失败，此时需显式设大（如 16000）并相应调小 `max_prompt_chars` |
 | `max_prompt_chars` | number | 单次 prompt 最大字符数，用于分批控制 |
 | `max_concurrent_batches` | number | 最大并发批次数 |
+| `timeout_seconds` | number | 可选，默认 120。单次 LLM 请求的超时（秒），必须是正数；超时算一次失败并重试 |
+| `max_retries` | number | 可选，默认 3，必须是不小于 0 的整数，`0` 表示不重试。HTTP 429、5xx、请求超时和连接错误按 1、2、4… 秒（单次最多 30 秒）退避重试，其他 4xx 立即失败。超时后服务端可能已处理了请求，重试会让同一个 prompt 被计费两次；最坏情况一次调用要等 `timeout_seconds × (max_retries + 1)` 加等待时间 |
 | `prompts` | object | 各环节提示词的文件路径，键为 `score_batch`、`immediate_push`、`digest`、`section_github`、`section_hackernews_select`、`section_hackernews`、`insights`、`feedback_classify`，值都是 `prompts/` 下的 `.md` 文件，见 `config.json.example` |
 
 ### push —— 推送平台配置
