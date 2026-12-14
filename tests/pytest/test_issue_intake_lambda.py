@@ -47,6 +47,17 @@ VALID = {
 }
 
 
+CLOUDWATCH = {
+    **VALID,
+    "source": "cloudwatch",
+    "dedupe_key": "fetch:0123456789ab:20261214",
+    "title": "[故障] fetch 任务失败: boom",
+    "summary": "❌ Fetch 任务失败: boom",
+    "text": 'Traceback (most recent call last):\n  File "<module>", line 1\nRuntimeError: boom\n❌ Fetch 任务失败: boom',
+    "context": {"job": "fetch", "log_group": "/ecs/ai-daily"},
+}
+
+
 class FakeGitHub:
     def __init__(self, search_items=None, error=None):
         self.calls = []
@@ -122,6 +133,66 @@ def test_issue_body_layout_and_machine_readable_metadata(mod, monkeypatch):
     assert meta["v"] == 1 and meta["project"] == "ai-daily" and meta["source"] == "discord"
     assert meta["dedupe_key"] == "ai-daily/discord/42"
     assert meta["context"]["reply"]["links"] == ["https://e.com/a"]
+
+
+def _created_body(mod, monkeypatch, payload):
+    github = FakeGitHub()
+    monkeypatch.setattr(mod, "_github", github)
+    result = mod.lambda_handler(payload)
+    assert result["ok"] is True
+    return github.calls[1][2]["body"]
+
+
+def test_discord_body_is_byte_identical_to_the_pre_cloudwatch_rendering(mod, monkeypatch):
+    # 期望值是改动前 build_body 的真实输出（逐字节），不是用新代码算出来的
+    assert _created_body(mod, monkeypatch, VALID) == (
+        "**摘要**：用户对具身智能感兴趣\n\n"
+        "**原话**：\n> 我对具身智能感兴趣\n> 再多推一点\n\n"
+        "**回复所涉订阅源**：\n- Feed2 <http://feed2.com/rss>\n\n"
+        "**回复所涉链接**：\n- https://e.com/a\n\n"
+        "dedupe-key: ai-daily/discord/42\n\n"
+        '<!-- curry-issue:v1 {"v": 1, "project": "ai-daily", "source": "discord", '
+        '"dedupe_key": "ai-daily/discord/42", "context": {"discord_message_id": "42", '
+        '"reply": {"sources": [{"title": "Feed2", "xmlUrl": "http://feed2.com/rss"}], '
+        '"links": ["https://e.com/a"]}}} -->'
+    )
+    bare = {**VALID, "dedupe_key": "ai-daily/discord/43", "summary": "", "text": "只有原话", "context": {}}
+    assert _created_body(mod, monkeypatch, bare) == (
+        "**原话**：\n> 只有原话\n\n"
+        "dedupe-key: ai-daily/discord/43\n\n"
+        '<!-- curry-issue:v1 {"v": 1, "project": "ai-daily", "source": "discord", '
+        '"dedupe_key": "ai-daily/discord/43", "context": {}} -->'
+    )
+
+
+def test_cloudwatch_body_renders_the_text_as_a_log_snippet_in_a_code_fence(mod, monkeypatch):
+    assert _created_body(mod, monkeypatch, CLOUDWATCH) == (
+        "**摘要**：❌ Fetch 任务失败: boom\n\n"
+        "**日志片段**：\n"
+        "```\n"
+        'Traceback (most recent call last):\n  File "<module>", line 1\nRuntimeError: boom\n❌ Fetch 任务失败: boom\n'
+        "```\n\n"
+        "dedupe-key: fetch:0123456789ab:20261214\n\n"
+        '<!-- curry-issue:v1 {"v": 1, "project": "ai-daily", "source": "cloudwatch", '
+        '"dedupe_key": "fetch:0123456789ab:20261214", '
+        '"context": {"job": "fetch", "log_group": "/ecs/ai-daily"}} -->'
+    )
+
+
+@pytest.mark.parametrize(
+    "text, fence",
+    [
+        ("没有反引号", "```"),
+        ("一个 ` 反引号", "```"),
+        ("两个 `` 反引号", "```"),
+        ("先 ``` 再继续", "````"),
+        ("日志里自带围栏\n```python\nx = 1\n```", "````"),
+        ("五个 ````` 连着", "``````"),
+    ],
+)
+def test_cloudwatch_fence_is_longer_than_any_backtick_run_in_the_text(mod, monkeypatch, text, fence):
+    body = _created_body(mod, monkeypatch, {**CLOUDWATCH, "text": text})
+    assert f"**日志片段**：\n{fence}\n{text}\n{fence}\n\ndedupe-key: " in body
 
 
 def test_metadata_comment_cannot_be_broken_out_of(mod, monkeypatch):
