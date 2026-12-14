@@ -74,6 +74,7 @@
 - 📝 云端任务失败自动建 issue（故障 issue）：spec 已写成 `docs/specs/001-cloudwatch-fault-issues.md`，**已批准**
   - 设计经逐项确认：触发条件、agent 权限边界、标签、脱敏、去重 key、部署方式等 16 项决定都已写进 spec 与上面的决策记录；`GLOSSARY.md` 新增**故障 issue**，放宽 **issue** 与 **agent** 的定义
   - 批准后拆成 PR-A（应用打印 traceback）、PR-B（intake 的 cloudwatch 渲染）、PR-C（`deploy/log-watch/`）、PR-D（agent 手册与文档），用父 issue 加子 issue 跟踪;上线顺序与验证方式见 spec
+  - PR-B（issue #27）：`build_body` 增加 `source == "cloudwatch"` 分支，小标题"日志片段"，`text` 放进围栏长度为"最长反引号串 + 1（至少 3）"的代码围栏；其他 `source` 的正文有逐字节一致的测试守着；`deploy/issue-intake/README.md` 已同步。**待合并，合并后需用户手动重新部署 `curry-issue-intake` 栈**
   - 未做:EC2 上 agent 本体的改动（在另一个项目里，由用户按手册改）
 - ✅ 代码审计后的修复 PR1：CI 跑 pytest，并修好 3 个会让 CI 失败或不稳定的测试
   - `TestMainStartup` 的 2 个用例（12-08 已记为已知遗留）：它们是 `main()` 改成 argparse 子命令之前写的，在 async 测试里直接调 `main()`；现在 `main()` 会读 `sys.argv`（pytest 的参数会让它 `SystemExit: 2`），内部还有 `asyncio.run`，无法在已运行的事件循环里调用。改为直接测 `cmd_loop(config)`（"先检查 LLM，失败则不启动循环、返回 1"这个行为本来就在这里），并断言返回码；生产代码不变，测试类改名为 `TestLoopStartup`
