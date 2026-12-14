@@ -312,7 +312,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 ## 扩展指南
 
 - **新推送平台**：在 `src/push/` 新建文件，继承 `PushPlatform`，在工厂注册
-- **新评分维度**：编辑 `prompts/score.txt`，调整评分标准
+- **新评分维度**：编辑 `prompts/score_batch.md`，调整评分标准
 - **新 RSS 源**：编辑 `config.json` 的 `sources.add` / `sources.block` / `sources.block_domains`，无需修改 OPML
 
 ## 测试

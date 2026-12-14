@@ -278,90 +278,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ## 配置详解（config.json）
 
-完整的配置文件结构如下，每个字段都有详细说明：
-
-```json
-{
-    // 订阅源管理
-    "sources": {
-        "base_opml": "resources/rss.opml",  // 基础OPML文件，包含400+预设源
-        "add": [  // 自定义添加的RSS源
-            {
-                "title": "OpenAI News",
-                "xmlUrl": "https://openai.com/news/rss.xml",
-                "category": "AI"
-            }
-        ],
-        "block": [  // 手动屏蔽的源，精确匹配xmlUrl
-            {
-                "title": "Google Developers Blog",
-                "xmlUrl": "https://developers.googleblog.com/feeds/posts/default"
-            }
-        ],
-        "block_domains": ["*.substack.com", "*.youtube.com"]  // 域名屏蔽，支持通配符
-    },
-
-    // 内容过滤
-    "filter": {
-        "min_score": 60,  // 最低评分阈值，低于此分不推送
-        "hot_threshold": 90,  // 热点阈值，达到立即即时推送
-        "context_days": 3,  // 汇总时参考的历史天数
-        "keep_days": 7,  // 数据保留天数
-        "push_context_days": 5,  // 汇总推送去重的上下文有效天数
-        "no_content_marker": "[NO_NEW_CONTENT]"  // LLM返回的无内容标记，用于判断是否跳过推送
-    },
-
-    // 日志配置（仅对 systemd 部署生效）
-    "log": {
-        "retention_days": 7  // journald 命名空间 dnews 的日志保留天数
-    },
-
-    // 调度配置
-    "schedule": {
-        "fetch_interval_minutes": 30,  // RSS抓取间隔（分钟）
-        "fetch_lookback_minutes": 120,  // RSS冗余缓存时间（分钟），必须大于fetch_interval_minutes，用于防止RSS延迟导致漏读
-        "push_cron": ["0 8 * * *", "0 17 * * *"],  // 定时推送cron表达式
-        "timezone_hours": 8  // 时区偏移（8=北京时间）
-    },
-
-    // 抓取配置
-    "fetch": {
-        "max_workers": 10,  // 最大并发数
-        "timeout": 10  // 单请求超时（秒）
-    },
-
-    // LLM配置
-    "llm": {
-        "provider": "deepseek",  // 提供商：deepseek | claude
-        "model": "deepseek-v4-flash",  // 模型名称
-        "baseUrl": "https://api.deepseek.com",  // API端点（deepseek 可省略）
-        "apiKeyName": "DEEPSEEK_API_KEY",  // 环境变量名
-        "max_prompt_chars": 128000,  // 单次prompt最大字符数
-        "max_concurrent_batches": 3,  // 最大并发批次数
-        "prompts": {  // prompt文件路径
-            "score": "prompts/score.txt",
-            "score_batch": "prompts/score_batch.txt",
-            "immediate_push": "prompts/immediate_push.txt",
-            "digest": "prompts/digest.txt"
-        }
-    },
-
-    // 推送配置
-    "push": {
-        "discord": {
-            "enabled": true,  // 是否启用
-            "apiKeyName": "DISCORD_WEBHOOK_URL"  // Webhook环境变量名
-        },
-        "feishu": {
-            "enabled": false,
-            "apiKeyName": "FEISHU_WEBHOOK_URL"
-        },
-        "log": {
-            "enabled": true  // 仅打印到终端/journald，无需任何凭证
-        }
-    }
-}
-```
+完整示例见 [`config.json.example`](config.json.example)，它是唯一维护的配置模板：复制为 `config.json` 后按需修改。下面按段落逐项说明字段。
 
 ### sources —— 订阅源管理
 
@@ -395,7 +312,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟（默认30分钟） |
+| `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟。必填，没有内置默认值（`config.json.example` 里是 60） |
 | `fetch_lookback_minutes` | number | RSS 冗余缓存时间（分钟），必须大于 `fetch_interval_minutes`，用于防止 RSS 延迟导致漏读（默认120分钟） |
 | `push_cron` | array | 定时推送的 cron 表达式数组，支持多个时间点。**当天最早那次推送**自动作为「早报」触发 GitHub / Hacker News / 跨板块洞察三段；其余时段为默认 RSS digest。若只配置一条 cron,则每次推送都视为早报 |
 | `timezone_hours` | number | 时区偏移小时数（-12~14 的整数，8 = UTC+8 北京时间），用于时间显示和 `push_cron` 的解释。systemd 部署时会把它写进定时器，无需调整服务器系统时区；省略则全部跟随系统时区 |
@@ -433,7 +350,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `max_tokens` | number | 可选。单次响应的最大输出 token。未设置时由服务端决定默认值——部分网关默认仅 4096，批量评分会被截断（`finish_reason=length`）导致解析失败，此时需显式设大（如 16000）并相应调小 `max_prompt_chars` |
 | `max_prompt_chars` | number | 单次 prompt 最大字符数，用于分批控制 |
 | `max_concurrent_batches` | number | 最大并发批次数 |
-| `prompts` | object | prompt 文件路径配置 |
+| `prompts` | object | 各环节提示词的文件路径，键为 `score_batch`、`immediate_push`、`digest`、`section_github`、`section_hackernews_select`、`section_hackernews`、`insights`、`feedback_classify`，值都是 `prompts/` 下的 `.md` 文件，见 `config.json.example` |
 
 ### push —— 推送平台配置
 
@@ -535,7 +452,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 ### 修改评分逻辑
 
-编辑 `prompts/score.txt`，调整评分标准和权重。
+编辑 `prompts/score_batch.md`，调整评分标准和权重。
 
 ### 自定义 LLM 模型
 
@@ -616,7 +533,7 @@ uv run python -m src.main fetch        # 只跑 RSS fetch
 <details>
 <summary><b>抓取频率会不会被 RSS 站点封禁？</b></summary>
 
-默认 30 分钟轮询一次，远低于大多数 RSS 服务的速率限制。`fetch.max_workers` 控制并发（默认 10），对单个站点的压力可忽略。
+按 `schedule.fetch_interval_minutes` 轮询（示例配置为 60 分钟），远低于大多数 RSS 服务的速率限制。`fetch.max_workers` 控制并发（默认 10），对单个站点的压力可忽略。
 
 </details>
 
