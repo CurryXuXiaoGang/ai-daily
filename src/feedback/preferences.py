@@ -76,7 +76,10 @@ def _is_public_host(host: str) -> bool:
 
 def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
     value = _str(data, key, 500)
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        raise PreferenceError(f"{key} 不是合法的链接") from None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PreferenceError(f"{key} 必须是 http/https 链接")
     if public_only:
@@ -94,6 +97,11 @@ def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
         if not _is_public_host(parsed.hostname or ""):
             raise PreferenceError(f"{key} 不能指向本机或内网地址")
     return value
+
+
+def _printable(message: str) -> str:
+    # 文件名或键名里的孤立代理字符无法编码成 UTF-8，直接 print 会让加载器自己崩溃
+    return message.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _issue(data: Dict) -> Dict:
@@ -191,11 +199,11 @@ def scan_preferences(root) -> Tuple[Dict[str, List[Dict]], List[str]]:
                 continue
             try:
                 item = validate_item(kind, json.loads(file.read_text(encoding="utf-8")))
-            except (OSError, json.JSONDecodeError) as e:
-                errors.append(f"{label}: 无法解析: {e}")
-                continue
             except PreferenceError as e:
                 errors.append(f"{label}: {e}")
+                continue
+            except (OSError, ValueError, RecursionError) as e:
+                errors.append(f"{label}: 无法解析: {e}")
                 continue
             items[kind].append({"id": file.stem, **item})
 
@@ -210,7 +218,7 @@ def scan_preferences(root) -> Tuple[Dict[str, List[Dict]], List[str]]:
         errors.append(f"规则数量 {len(items['rule'])} 超过上限 {MAX_RULES}")
     if len(items["pref"]) > MAX_PREFERENCES:
         errors.append(f"偏好数量 {len(items['pref'])} 超过上限 {MAX_PREFERENCES}")
-    return items, errors
+    return items, [_printable(message) for message in errors]
 
 
 @dataclass
