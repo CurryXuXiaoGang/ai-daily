@@ -124,8 +124,13 @@ def build_body(p):
     parts = []
     if p["summary"]:
         parts.append(f"**摘要**：{p['summary']}")
-    quoted = "\n".join(f"> {line}" for line in p["text"].splitlines()) or "> "
-    parts.append(f"**原话**：\n{quoted}")
+    if p["source"] == "cloudwatch":
+        longest_run = max((len(run) for run in re.findall(r"`+", p["text"])), default=0)
+        fence = "`" * max(3, longest_run + 1)
+        parts.append(f"**日志片段**：\n{fence}\n{p['text']}\n{fence}")
+    else:
+        quoted = "\n".join(f"> {line}" for line in p["text"].splitlines()) or "> "
+        parts.append(f"**原话**：\n{quoted}")
     reply = p["context"].get("reply") or {}
     sources = reply.get("sources") or []
     links = reply.get("links") or []
