@@ -17,7 +17,7 @@ async def test_rss_section_passes_preferences_to_digest(sample_config, tmp_path)
     from src.sections.rss.section import run_rss_section
 
     with patch(
-        "src.main.collect_entries_for_push",
+        "src.sections.rss.section.collect_entries_for_push",
         return_value=([{"link": "x", "title": "t", "score": 80}], []),
     ), patch("src.sections.rss.section.compose_digest", new=compose), patch(
         "src.sections.rss.section.load_recent_push_content", return_value=""
