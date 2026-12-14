@@ -124,6 +124,75 @@ def test_issue_body_layout_and_machine_readable_metadata(mod, monkeypatch):
     assert meta["context"]["reply"]["links"] == ["https://e.com/a"]
 
 
+def test_non_cloudwatch_body_is_byte_for_byte_unchanged(mod):
+    expected = (
+        "**摘要**：用户对具身智能感兴趣\n\n"
+        "**原话**：\n"
+        "> 我对具身智能感兴趣\n"
+        "> 再多推一点\n\n"
+        "**回复所涉订阅源**：\n"
+        "- Feed2 <http://feed2.com/rss>\n\n"
+        "**回复所涉链接**：\n"
+        "- https://e.com/a\n\n"
+        "dedupe-key: ai-daily/discord/42\n\n"
+        "<!-- curry-issue:v1 "
+        '{"v": 1, "project": "ai-daily", "source": "discord", '
+        '"dedupe_key": "ai-daily/discord/42", '
+        '"context": {"discord_message_id": "42", "reply": '
+        '{"sources": [{"title": "Feed2", "xmlUrl": "http://feed2.com/rss"}], '
+        '"links": ["https://e.com/a"]}}} -->'
+    )
+    assert mod.build_body(mod.validate(VALID)) == expected
+
+
+def test_cloudwatch_body_renders_log_snippet_in_a_safe_code_fence(mod):
+    text = 'Traceback (most recent call last):\n  File "<module>", line 1\n```\nValueError: boom'
+    payload = {**VALID, "source": "cloudwatch", "text": text}
+    body = mod.build_body(mod.validate(payload))
+    fence = "````"
+    assert body == (
+        "**摘要**：用户对具身智能感兴趣\n\n"
+        "**日志片段**：\n"
+        f"{fence}\n{text}\n{fence}\n\n"
+        "**回复所涉订阅源**：\n"
+        "- Feed2 <http://feed2.com/rss>\n\n"
+        "**回复所涉链接**：\n"
+        "- https://e.com/a\n\n"
+        "dedupe-key: ai-daily/discord/42\n\n"
+        "<!-- curry-issue:v1 "
+        '{"v": 1, "project": "ai-daily", "source": "cloudwatch", '
+        '"dedupe_key": "ai-daily/discord/42", '
+        '"context": {"discord_message_id": "42", "reply": '
+        '{"sources": [{"title": "Feed2", "xmlUrl": "http://feed2.com/rss"}], '
+        '"links": ["https://e.com/a"]}}} -->'
+    )
+    match = re.search(r"\*\*日志片段\*\*：\n(`+)\n(.*?)\n\1\n", body, re.S)
+    assert match is not None
+    assert match.group(1) == fence and match.group(2) == text
+    assert "**原话**" not in body
+
+
+@pytest.mark.parametrize(
+    ("text", "fence_len"),
+    [
+        ("plain log", 3),
+        ("a `b` c", 3),
+        ("a ``b`` c", 3),
+        ("```", 4),
+        ("x ``` y", 4),
+        ("````", 5),
+        ("``` ```", 4),
+        ("`````", 6),
+    ],
+)
+def test_cloudwatch_fence_is_longer_than_longest_backtick_run(mod, text, fence_len):
+    payload = {**VALID, "source": "cloudwatch", "text": text, "context": {}}
+    body = mod.build_body(mod.validate(payload))
+    fence = "`" * fence_len
+    assert f"**日志片段**：\n{fence}\n{text}\n{fence}" in body
+    assert "**原话**" not in body
+
+
 def test_metadata_comment_cannot_be_broken_out_of(mod, monkeypatch):
     payload = {
         **VALID,

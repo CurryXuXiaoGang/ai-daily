@@ -64,6 +64,7 @@
 | LLM 请求的超时、重试与报错文本 | 新增可选配置 `llm.timeout_seconds`(默认 120,正数)与 `llm.max_retries`(默认 3,不小于 0 的整数)。HTTP 429/500/502/503/504、请求超时、连接错误按 1、2、4… 秒退避重试(单次最多 30 秒,不加抖动、不读 `Retry-After`);其余 4xx 立即失败;200 但内容不是预期 JSON 不重试。报错文本只含状态码与标准短语(超时和连接错误只含类型名与重试次数),不含响应体、URL、主机名。标准短语取自 Python 标准库 `http.HTTPStatus`,**不用服务端响应行里的 reason**:它可以是任意文字,网关能在里面塞登录地址或 token(用真实 aiohttp 复现过);未知状态码只写数字 | 原来 `call_llm` 没有可配置的超时(靠 aiohttp 默认的 5 分钟)也不重试,一次 429 或网关抖动就让整批评分失败;错误文本把响应体原样带上,`notify_llm_errors` 再原样发到 Discord / 飞书频道,网关的登录页或 token 会出现在聊天里。`aiohttp.ContentTypeError` 的文字里还带请求 URL,同样会泄露。代价:最坏情况一次调用要等 `timeout × (重试次数 + 1)` 加等待时间(默认约 8 分钟);超时后服务端可能已经处理了请求,重试会让同一个 prompt 被计费两次(用真实 aiohttp 实测过,服务端收到 2 次请求);排查时看不到响应体,只能看状态码 |
 | 领域术语统一 | 根目录 `GLOSSARY.md`:中文为主,只写词义、不写代码标识符与文件路径,每个词用 `_Avoid_` 列出不再使用的叫法。**不改代码里的命名**,撞名的地方只在术语表里区分,代码命名债记在下面的进度里 | 同一个概念有多个叫法(订阅源 / 信息源 / RSS 源;洞察板块有四种叫法),同一个词又有多个意思(`notify`、`source`、`push`),文档、提示词和用户可见文字里混用,新人和 agent 容易误解。改代码命名牵涉面大(文件名、函数名、测试、数据文件),应该单独决定,这次只统一语言 |
 | agent skills 的配置 | 用 `/setup-matt-pocock-skills` 配置:issue 放本仓库的 GitHub Issues(公开),分诊标签用默认的五个角色,单一上下文(`GLOSSARY.md`,`docs/adr/` 按需建)。配置写在 `docs/agents/`,入口是 `CLAUDE.md` 末尾的 `## Agent skills` 块。**完整 spec 是例外**:仍按 `AGENTS.md` 写进 `docs/specs/NNN-<name>.md` 并等批准,不用 `/to-spec` 默认的"发成 GitHub issue";`/to-tickets` 的 ticket 与 `/triage` 的 issue 照常用 GitHub issue | skills 需要知道 issue 在哪、标签叫什么。`AGENTS.md` 的流程是用户自己定的,不应被工具默认值悄悄覆盖(备选:以后完整 spec 也发成 issue 并改 `AGENTS.md`,没采用)。新建的 4 个标签(`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`)与 agent 手册里的 `status:needs-info` 是两套,已在 `triage-labels.md` 里区分;外部 agent 只认 `project:ai-daily`,skill 建的 issue 不带这个标签 |
+| issue-intake 正文按 source 渲染 | `source=cloudwatch` 时 `text` 以 `**日志片段**` 为小标题放进代码围栏,围栏反引号数比 `text` 里最长连续反引号串多一个(至少 3 个);其他 `source` 保持 `**原话**` 的 `> ` 引用块不变。摘要、`dedupe-key:` 行和机器可读注释不变 | 日志与 traceback 放在 markdown 引用块里,`<module>`、`__main__` 这类内容会被吞掉或渲染乱;动态围栏防止日志里的反引号提前闭合围栏。Discord 路径逐字节不变,已有 issue 与去重不受影响 |
 
 ## 开发进度
 
@@ -119,6 +120,10 @@
   - 与 `AGENTS.md` 的冲突:`/to-spec` 默认把 spec 发成公开的 GitHub issue,而 `AGENTS.md` 要求完整 spec 写进 `docs/specs/` 并等批准。选了保留 `AGENTS.md`,在 `docs/agents/issue-tracker.md` 里写明例外
   - 没验证的:外部 DeepSeek harness agent 的实现不在本仓库,不能保证它不监听 `ready-for-agent`(仓库里没有任何自动化引用它);这些 skill 本身(`/to-tickets`、`/triage`)还没有实际跑过
   - 没做:没建 `docs/adr/`(按需);没建 `wayfinder:*` 标签(用到 `/wayfinder` 时再建);没改 `AGENTS.md`
+- ✅ PR-B：issue-intake 为 cloudwatch 增加日志片段正文渲染（#27，属于 #25）
+  - `deploy/issue-intake/handler.py` 的 `build_body` 增加 `source == "cloudwatch"` 分支：小标题为 `**日志片段**`，`text` 放进动态长度的代码围栏；其他 source 仍走原来的 `**原话**` 引用块，输出逐字节不变。`deploy/issue-intake/README.md` 同步说明两种渲染
+  - 测试放在 `tests/pytest/test_issue_intake_lambda.py`：Discord 正文整段与改动前逐字节一致；cloudwatch 正文含 `**日志片段**` 与完整围栏；`text` 里出现 3、4、5 个连续反引号时围栏长度逐一验证
+  - 未做：spec PR 尚未合入，`docs/specs/001-cloudwatch-fault-issues.md` 在本分支不存在；`curry-issue-intake` 栈需合并后手动重新部署
 
 **2026-12-13**
 
