@@ -83,10 +83,11 @@
   - 测试 99 个(此前 34 个)全部在 `validate_item` 这一个入口;循环 3 的 IPv6 用例和 `source_block` 不受限的用例没有先变红(`ipaddress` 与现有行为本来就满足),作为回归护栏保留。全量 697 个通过(632 + 新增 65)
   - 已知问题,另开 PR(已在下一条处理):`preferences/` 里一个 URL 写成括号不匹配(如 `http://[::1/rss`),`urlparse` 抛出原始 `ValueError`,`scan_preferences` / `load_preferences` 整个崩溃,与"损坏的偏好文件按无偏好放行"的设计相反;`main` 上就有
   - 没做:`fetcher.py` 连接阶段的防护(DNS 解析到内网、重定向到内网);`is_nitter_url` 的子串匹配(现在被地址校验兜住,但本身是个路由隐患);`.localdomain`、`.lan`、`.home.arpa` 等后缀(Fargate 里不会出现)
-- ✅ 代码审计后的小修复:格式错误的订阅源地址不再让偏好加载器崩溃
-  - 根因:`_url` 里的 `urlparse` 对括号不匹配的地址(`http://[::1/rss`、`http://[::g]/rss`、`http://[/rss`)抛出原始 `ValueError`,不是 `PreferenceError`,`scan_preferences` 只捕获后者。一个这样的文件会让 fetch / push 的每次启动都在读偏好时崩溃,而设计是"损坏按无偏好放行"。`validate_preferences.py` 在 CI 里也只是抛堆栈退出
-  - 修复:在 `_url` 里把 `ValueError` 转成 `PreferenceError`,`sources/add` 与 `sources/block` 共用。现在加载器跳过坏文件并警告、保留好文件,CI 脚本给出一条清楚的错误。测试走同一个 `validate_item` 入口,先确认变红再改
-  - 因为改的是 PR3 刚改过的同一个函数,这个分支从 PR3 切出,PR3 合并后再 rebase 到 `main`
+- ✅ 代码审计后的小修复:损坏的偏好文件不再让加载器崩溃
+  - 根因:`scan_preferences` 只捕获 `OSError`、`JSONDecodeError`、`PreferenceError`,其余异常会穿透。实测 4 类输入会让 `load_preferences` 崩溃(`main` 上就有):括号不匹配的地址(`http://[::1/rss`、`http://[::g]/rss`、`http://[/rss`,`urlparse` 抛原始 `ValueError`)、非 UTF-8 文件(`UnicodeDecodeError`)、超过 4300 位的整数(`ValueError`)、深度嵌套 JSON(`RecursionError`)。一个这样的文件合进 `main`(例如管理员绕过 CI)会让 fetch / push 每次启动读偏好时都崩溃,与"损坏按无偏好放行"的设计相反;`validate_preferences.py` 在 CI 里也只是抛堆栈退出
+  - 修复:`_url` 把 `urlparse` 的 `ValueError` 转成 `PreferenceError`(`sources/add` 与 `sources/block` 共用);`scan_preferences` 先处理 `PreferenceError`,再把 `OSError` / `ValueError` / `RecursionError` 统一按"无法解析"记为问题并跳过(`PreferenceError`、`JSONDecodeError`、`UnicodeDecodeError` 都是 `ValueError` 的子类,所以顺序不能反)。现在加载器跳过坏文件并警告、保留好文件,CI 脚本给出一条清楚的错误
+  - 测试:URL 一类走 `validate_item`,文件一类走 `load_preferences`(沿用 `test_invalid_files_are_skipped_with_warning` 的做法),都先确认变红且红的原因是对应的异常。全量 707 个通过
+  - 范围说明:这个 PR 最初只打算修括号地址,代码审查发现同类的另 3 条,与用户确认后并进同一个 PR(都是"损坏文件不该让加载器崩溃")
 
 **2026-12-13**
 

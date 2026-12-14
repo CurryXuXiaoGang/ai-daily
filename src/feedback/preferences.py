@@ -194,11 +194,11 @@ def scan_preferences(root) -> Tuple[Dict[str, List[Dict]], List[str]]:
                 continue
             try:
                 item = validate_item(kind, json.loads(file.read_text(encoding="utf-8")))
-            except (OSError, json.JSONDecodeError) as e:
-                errors.append(f"{label}: 无法解析: {e}")
-                continue
             except PreferenceError as e:
                 errors.append(f"{label}: {e}")
+                continue
+            except (OSError, ValueError, RecursionError) as e:
+                errors.append(f"{label}: 无法解析: {e}")
                 continue
             items[kind].append({"id": file.stem, **item})
 

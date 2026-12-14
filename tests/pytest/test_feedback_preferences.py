@@ -286,6 +286,24 @@ def test_invalid_files_are_skipped_with_warning(tmp_path, capsys):
     assert "⚠️ 偏好文件问题:" in out and "r-bad.json" in out and "r-worse.json" in out
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"title": "t", "xmlUrl": "https://a.com/rss"}'.encode("utf-16"),
+        b"\xff\xfe\x00",
+        b'{"title": "t", "xmlUrl": "https://a.com/rss", "source_issue": ' + b"9" * 5000 + b"}",
+        b"[" * 100000,
+    ],
+    ids=["utf16", "garbage-bytes", "huge-integer", "deep-nesting"],
+)
+def test_unreadable_files_are_skipped_with_warning(tmp_path, capsys, content):
+    root = write_preferences(tmp_path, add=[{"title": "S", "xmlUrl": "http://s.com/rss"}])
+    (tmp_path / "sources" / "add" / "s-bad.json").write_bytes(content)
+    prefs = load_preferences(root)
+    assert [s["id"] for s in prefs.sources_add] == ["s-test-1"]
+    assert "s-bad.json" in capsys.readouterr().out
+
+
 def test_block_wins_over_add_for_same_url(tmp_path, capsys):
     root = write_preferences(
         tmp_path,
