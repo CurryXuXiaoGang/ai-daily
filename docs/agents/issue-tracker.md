@@ -21,7 +21,7 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 ## 本仓库的补充
 
 - **公开仓库**：issue、评论、标签都人人可见，不要写密钥、内部地址或公司内部信息。
-- **`project:ai-daily` 和 `source:discord` 不要加**：这两个标签属于 Discord 反馈链路（Lambda 建 issue，外部 DeepSeek harness agent 处理，见 `docs/agent-playbook.md`），外部 agent 只处理带 `project:ai-daily` 的 issue。skill 建的 issue 不带它，就不会被外部 agent 接走。
+- **`project:ai-daily`、`source:discord`、`source:cloudwatch` 不要加**：它们由 issue-intake Lambda 建 issue 时打上，属于两条链路——Discord 反馈（`source:discord`，agent 改 `preferences/`）和云端任务失败的故障 issue（`source:cloudwatch`，由 CloudWatch 日志触发的 watcher 调用 intake 建出，agent 改 `src/`、`tests/`），见 `docs/agent-playbook.md`。外部 DeepSeek harness agent 只处理带 `project:ai-daily` 的 issue，所以 skill 建的实现工单（包括拆 PR 用的子 issue）不带它，就不会被外部 agent 接走。
 - **`gh` 版本**：当前是 2.92.0，低于原生 `--parent`、`--blocked-by` 所需的 2.94。设置子 issue 和阻塞关系时用上面 "Older `gh`" 的 `gh api` 写法；升级到 2.94 以上后可以改用原生参数。
 - **完整 spec 例外**：`AGENTS.md` 规定新功能等需要完整规格的改动，写成 `docs/specs/NNN-<name>.md`，**等用户批准后再写代码**。所以 `/to-spec` 产出的 spec 写成这个文件，不用 `gh issue create`，也不打 `ready-for-agent` 标签；`/to-tickets` 拆出的 ticket 和 `/triage` 处理的 issue 仍然用 GitHub issue。
 
