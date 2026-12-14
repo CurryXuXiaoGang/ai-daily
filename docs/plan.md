@@ -113,6 +113,10 @@
   - **代码命名债**(按约定不改,只记录):`notify` 同时指即时推送的存档(`notify-*.md`、`save_notify_file`)和 LLM 出错的异常通知(`notify_llm_errors`),是调查里最危险的撞名;`source` 既是条目上的"来源订阅源名"字段,又是配置里的订阅源列表 `sources`;`push` 同时是发送动作、`push job`、`push-*.md` 文件和配置段 `push`;`Preferences.preferences` 只装偏好段落,却与整个偏好体系同名;`main.py` 的日志里"条目"和"消息"混用。要改的话,先决定改哪一个,再单独开 PR
   - 用户可见、不宜改名的叫法:推送标题里的"快讯""每日精选""晚报",洞察板块的标题"今日洞察"
   - 没做:其他文档里的旧叫法(例如 `docs/extra-sections-design.md` 里的"行业洞察"、README 里的"跨板块洞察""洞察段")没有批量替换,以后新增和修改文档时按术语表来;没有在 `CLAUDE.md` 的开发规则里加"改动领域概念要同步术语表"这一条,等你决定
+- ✅ fetch / push 失败时把 traceback 打进日志(issue #26,故障 issue spec 001 的 PR-A)
+  - `src/main.py` 的 `cmd_fetch`、`cmd_push` 在 `except` 里先 `traceback.print_exc()`(stderr),再打印原有的 `❌ … 任务失败` 行,所以 `❌` 行是失败输出的最后一行;返回码仍为 1,成功路径不变。`cmd_feedback` 与其余 `cmd_*` 不动(反馈服务的日志在 journald,其余是本地调试命令)
+  - 测试 `tests/pytest/test_main_cmd_failure_output.py` 只在 `cmd_fetch` / `cmd_push` 入口:把 `run_*_job` 换成会抛 `ValueError` 的函数,断言返回码、stderr 里有带 `in _boom` 帧的完整 traceback;另把 stdout 和 stderr 指到同一个 `StringIO`,断言 traceback 在 `❌` 行之前、`❌` 行是最后一行(两个流分开捕获时看不出先后);成功路径作回归护栏。先确认变红:失败路径 4 个都只输出 `❌` 行、没有 traceback,成功路径 2 个本来就通过;只改 `cmd_fetch` 后 push 的 2 个仍红,再改 `cmd_push`
+  - 没验证的:没有在 Fargate 上实测。`Dockerfile` 设了 `PYTHONUNBUFFERED=1`,所以进程内两个流不会因缓冲而乱序(已看过);但 stdout 和 stderr 是两条管道,由日志驱动分别读取,到 CloudWatch 里的先后顺序没有实际看过
 - ✅ 配置 Matt Pocock 的 skills(`/setup-matt-pocock-skills`)
   - 新增 `docs/agents/issue-tracker.md`、`triage-labels.md`、`domain.md`,`CLAUDE.md` 末尾加 `## Agent skills` 块;在 GitHub 仓库里创建了 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human` 四个标签(`wontfix` 本来就有),用 `gh label list` 确认
   - 探索结果:GitHub 公开仓库、Issues 已开启、单一上下文、`CLAUDE.md` 与 `AGENTS.md` 都存在(按规则编辑 `CLAUDE.md`)、triage skill 已安装。`gh` 是 2.92.0,低于原生 `--parent` / `--blocked-by` 所需的 2.94,设置子 issue 与阻塞关系走模板里的 `gh api` 老写法
