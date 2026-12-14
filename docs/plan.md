@@ -61,6 +61,7 @@
 | agent 手册与实际行为不一致时 | 改手册去贴合 agent 的实际行为(分支 `agent/<简述>-<哈希>`、成功路径不加 `status:*` 标签、PR 正文用 `AGENTS.md` 四段、issue 由用户手动关闭),不要求 agent 改行为 | agent 的实现在 harness 项目里,不在本仓库;agent 处理过的 2 个 issue(#12、#15)与 3 个 agent PR(#10、#13、#16)表现一致(#8 是测试 issue、#11 没有 agent 活动,不计入),样本很小。代价:issue 要用户手动关;`status:needs-info` / `status:failed` 路径还没被观察到,手册里保留为"约定" |
 | README 里的配置示例 | 不再内嵌整份示例,只指向 `config.json.example`,字段说明留在后面的表格 | 示例是 `config.json.example` 的第二份拷贝,已经漂移过(prompts 还写着不存在的 `.txt`、抓取间隔与示例不符);只维护一份模板 |
 | 新增订阅源地址的 SSRF 防护 | 在偏好校验里拒绝本机与内网地址,只对 `sources/add/` 生效(`sources/block/` 不会被抓取)。地址部分只允许纯 ASCII、不含用户名/反斜杠/`%`/空白,不允许 IPv6 字面量和无点主机名;拒绝 `localhost`、`*.local`、`*.internal`、非公网 IPv4 以及 `2130706433`、`0x7f.1` 这类数字写法。不做 DNS 解析 | issue 请求可以让 agent 加一个订阅源,合并后 Fargate 里的 fetch 会去抓它并把响应交给 LLM,`http://169.254.169.254/` 之类地址原本能通过。**校验器与真正发请求的库必须读出同一个主机**:`urlparse` 与 yarl/requests 对全角数字、`\`、`%` 编码的理解不同,光判断 IP 段会被绕过,所以收紧到只剩两者一致的写法。比最初确认的"拒绝内网"更严,代价是带用户名的 URL 与中文域名(要写成 `xn--` 形式)不能再新增,已经用户确认。局限:解析到内网的域名、公网重定向到内网拦不住,要补得在 `fetcher.py` 的连接阶段做 |
+| LLM 请求的超时、重试与报错文本 | 新增可选配置 `llm.timeout_seconds`(默认 120,正数)与 `llm.max_retries`(默认 3,不小于 0 的整数)。HTTP 429/500/502/503/504、请求超时、连接错误按 1、2、4… 秒退避重试(单次最多 30 秒,不加抖动、不读 `Retry-After`);其余 4xx 立即失败;200 但内容不是预期 JSON 不重试。报错文本只含状态码与标准短语(超时和连接错误只含类型名与重试次数),不含响应体、URL、主机名 | 原来 `call_llm` 没有可配置的超时(靠 aiohttp 默认的 5 分钟)也不重试,一次 429 或网关抖动就让整批评分失败;错误文本把响应体原样带上,`notify_llm_errors` 再原样发到 Discord / 飞书频道,网关的登录页或 token 会出现在聊天里。`aiohttp.ContentTypeError` 的文字里还带请求 URL,同样会泄露。代价:最坏情况一次调用要等 `timeout × (重试次数 + 1)` 加等待时间(默认约 8 分钟),排查时看不到响应体,只能看状态码 |
 
 ## 开发进度
 
@@ -89,6 +90,12 @@
   - 测试:URL 一类走 `validate_item`,文件一类走 `load_preferences`(沿用 `test_invalid_files_are_skipped_with_warning` 的做法),都先确认变红且红的原因是对应的异常。全量 708 个通过
   - 范围说明:这个 PR 最初只打算修括号地址,代码审查发现同类的另 4 条,与用户确认后并进同一个 PR(都是"文件内容损坏不该让加载器崩溃")。界线划在"文件内容"上
   - 没做,另议:`.json` 是 FIFO 或指向 `/dev/zero` 的符号链接时 `read_text()` 会一直阻塞或读爆内存(`scan_preferences` 只检查了 `is_dir()`,没检查 `is_file()`)——这是文件类型问题不是内容问题,git 能提交符号链接,CI 里的校验按同一段代码走,推测也会卡住或超时因而挡住合并(未实测),所以大概需要管理员绕过 CI 才会进 `main`;`test_unreadable_files_are_skipped_with_warning[huge-integer]` 依赖 Python 默认的 4300 位限制,设了 `PYTHONINTMAXSTRDIGITS=0` 会失败(标准 CI 不设)
+- ✅ 代码审计后的修复 PR4:LLM 调用加可配置的超时与重试,报错文本不再带响应体
+  - 改动只在 `src/llm.py` 的 `call_llm`(对外接口不变,9 处调用不用改);规则、默认值与取舍见上面的决策记录。`config.json.example` 与 README 的 `llm` 表补上两个配置项。Fargate 的 `config.json` 在 S3 里,不改动,用默认值
+  - 超时用 `asyncio.wait_for` 包住整次请求,而不是给 aiohttp 传 `timeout`:现有测试的 `_FakeSession` 不接受这个参数,这样现有测试不用改。非法的 `timeout_seconds` / `max_retries`(0、负数、字符串、`null`、布尔值、小数)在发请求之前就报 `ValueError`,不会拖到重试循环里才以 `TypeError` 之类的形式出错
+  - 测试只在 `call_llm` 一个入口(沿用现有替换 `aiohttp.ClientSession` 的做法,再替换 `asyncio.sleep`):新增 32 个,全量 740 个通过。每个循环先确认变红且原因正确;"5 个会重试的状态码"那组本来就由第一个循环满足,作为回归护栏保留。"请求挂起"的测试外面包了 2 秒保护,避免红灯时真的卡住
+  - 没验证的:没有对真实的 LLM 接口实测,时序只在 mock 上验证;`classifier.py` 在 Discord 消息处理路径上也调 `call_llm`,最坏要等约 8 分钟,没有为它单独调小
+  - 没做:`_resolve_api_key` 里 `apiKeyCommand` 的 stderr 仍会原样放进异常(只在本机 `sso` 模式下用);`_fetch_secret` 里 boto3 的异常文字也原样带出(含密钥名,不含密钥值);`check_llm_available` 的 15 秒外层限时不变
 
 **2026-12-13**
 

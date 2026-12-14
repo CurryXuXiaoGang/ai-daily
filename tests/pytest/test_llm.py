@@ -276,6 +276,205 @@ class TestCallLlmPayload:
         assert "max_tokens" not in _FakeSession.sent[0]["json"]
 
 
+GATEWAY_BODY = "Gateway login https://sso.internal.example/login?token=abc123"
+
+
+class _ScriptedResp:
+    def __init__(self, status=200, reason="OK", data=None, json_error=None):
+        self.status = status
+        self.reason = reason
+        self.body = GATEWAY_BODY
+        self._data = data
+        self._json_error = json_error
+
+    async def json(self):
+        if self._json_error:
+            raise self._json_error
+        return self._data
+
+    async def text(self):
+        return self.body
+
+
+class _ScriptedPost:
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    async def __aenter__(self):
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        if self.outcome == "hang":
+            await asyncio.Event().wait()
+        return self.outcome
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _ScriptedSession:
+    outcomes = []
+    calls = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def post(self, url, headers=None, json=None):
+        _ScriptedSession.calls += 1
+        return _ScriptedPost(_ScriptedSession.outcomes.pop(0))
+
+
+def _completion(text):
+    return {"choices": [{"message": {"content": text}}]}
+
+
+@pytest.fixture
+def sleeps():
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    _ScriptedSession.outcomes, _ScriptedSession.calls = [], 0
+    with patch("aiohttp.ClientSession", _ScriptedSession), patch(
+        "asyncio.sleep", fake_sleep
+    ):
+        yield delays
+
+
+class TestCallLlmRetries:
+    """call_llm 的超时、重试与不泄露响应内容"""
+
+    @pytest.mark.asyncio
+    async def test_retries_a_503_then_succeeds(self, sleeps):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(503, "Service Unavailable"),
+            _ScriptedResp(200, data=_completion("done")),
+        ]
+        assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "done"
+        assert _ScriptedSession.calls == 2
+        assert sleeps == [1]
+
+    @pytest.mark.asyncio
+    async def test_gives_up_after_three_retries_and_does_not_leak_the_body(self, sleeps):
+        _ScriptedSession.outcomes = [_ScriptedResp(503, "Service Unavailable")] * 4
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert str(err.value) == "LLM API错误: HTTP 503 Service Unavailable(已重试 3 次)"
+        assert _ScriptedSession.calls == 4
+        assert sleeps == [1, 2, 4]
+
+    @pytest.mark.asyncio
+    async def test_backoff_is_capped_at_thirty_seconds(self, sleeps):
+        _ScriptedSession.outcomes = [_ScriptedResp(429, "Too Many Requests")] * 7
+        with pytest.raises(RuntimeError):
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_retries": 6})
+        assert sleeps == [1, 2, 4, 8, 16, 30]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status, reason",
+        [(400, "Bad Request"), (401, "Unauthorized"), (402, "Payment Required"), (404, "Not Found")],
+    )
+    async def test_client_errors_are_not_retried(self, sleeps, status, reason):
+        _ScriptedSession.outcomes = [_ScriptedResp(status, reason)]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert str(err.value) == f"LLM API错误: HTTP {status} {reason}"
+        assert _ScriptedSession.calls == 1
+        assert sleeps == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+    async def test_transient_statuses_are_retried(self, sleeps, status):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(status, "Transient"),
+            _ScriptedResp(200, data=_completion("ok")),
+        ]
+        assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "ok"
+        assert _ScriptedSession.calls == 2
+
+    @pytest.mark.asyncio
+    async def test_a_hanging_request_times_out_and_is_retried(self, sleeps):
+        _ScriptedSession.outcomes = ["hang", _ScriptedResp(200, data=_completion("ok"))]
+        config = {**CLAUDE_SSO_CONFIG, "timeout_seconds": 0.05}
+        assert await asyncio.wait_for(call_llm("hi", config), 2) == "ok"
+        assert _ScriptedSession.calls == 2
+
+    @pytest.mark.asyncio
+    async def test_timeout_error_names_the_limit_and_the_retries(self, sleeps):
+        _ScriptedSession.outcomes = ["hang", "hang"]
+        config = {**CLAUDE_SSO_CONFIG, "timeout_seconds": 0.05, "max_retries": 1}
+        with pytest.raises(RuntimeError) as err:
+            await asyncio.wait_for(call_llm("hi", config), 2)
+        assert str(err.value) == "LLM API错误: 请求超时(0.05s)(已重试 1 次)"
+
+    @pytest.mark.asyncio
+    async def test_connection_errors_are_retried_and_do_not_leak_the_host(self, sleeps):
+        import aiohttp
+
+        refused = aiohttp.ClientConnectionError("Cannot connect to host sso.internal.example:443")
+        _ScriptedSession.outcomes = [refused, refused]
+        with pytest.raises(RuntimeError) as err:
+            await asyncio.wait_for(call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_retries": 1}), 2)
+        assert str(err.value) == "LLM API错误: 连接失败(ClientConnectionError)(已重试 1 次)"
+        assert "sso.internal.example" not in str(err.value)
+        assert _ScriptedSession.calls == 2
+
+    @pytest.mark.asyncio
+    async def test_a_200_with_an_html_page_fails_without_leaking_the_url(self, sleeps):
+        import aiohttp
+        from multidict import CIMultiDict, CIMultiDictProxy
+        from yarl import URL
+
+        login = URL("https://sso.internal.example/login")
+        info = aiohttp.RequestInfo(login, "POST", CIMultiDictProxy(CIMultiDict()), login)
+        html = aiohttp.ContentTypeError(info, (), message="unexpected mimetype: text/html")
+        _ScriptedSession.outcomes = [_ScriptedResp(200, json_error=html)]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert str(err.value) == "LLM API错误: 响应格式不符"
+        assert err.value.__suppress_context__ is True
+        assert _ScriptedSession.calls == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "data",
+        [{}, {"choices": []}, {"choices": [{"message": None}]}, {"choices": [{}]}, []],
+        ids=["no-choices", "empty-choices", "null-message", "no-message", "not-an-object"],
+    )
+    async def test_a_200_with_an_unexpected_shape_is_not_retried(self, sleeps, data):
+        _ScriptedSession.outcomes = [_ScriptedResp(200, data=data)]
+        with pytest.raises(RuntimeError, match="^LLM API错误: 响应格式不符$"):
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert _ScriptedSession.calls == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [0, -1, "120", None, True])
+    async def test_invalid_timeout_seconds_is_rejected_before_any_request(self, sleeps, value):
+        with pytest.raises(ValueError, match="llm.timeout_seconds"):
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "timeout_seconds": value})
+        assert _ScriptedSession.calls == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [-1, 1.5, "3", None, True])
+    async def test_invalid_max_retries_is_rejected_before_any_request(self, sleeps, value):
+        with pytest.raises(ValueError, match="llm.max_retries"):
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_retries": value})
+        assert _ScriptedSession.calls == 0
+
+    @pytest.mark.asyncio
+    async def test_max_retries_zero_means_a_single_attempt(self, sleeps):
+        _ScriptedSession.outcomes = [_ScriptedResp(503, "Service Unavailable")]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_retries": 0})
+        assert str(err.value) == "LLM API错误: HTTP 503 Service Unavailable"
+        assert _ScriptedSession.calls == 1
+        assert sleeps == []
+
+
 class TestResolveApiKey:
     """测试凭证获取:sso 开启时执行 apiKeyCommand,否则读环境变量"""
 

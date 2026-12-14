@@ -158,6 +158,35 @@ async def _resolve_api_key(config: Dict) -> str:
     return api_key
 
 
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+DEFAULT_TIMEOUT_SECONDS = 120
+DEFAULT_MAX_RETRIES = 3
+MAX_BACKOFF_SECONDS = 30
+
+
+class _BadResponseError(Exception):
+    """200 但内容不是预期的 JSON（常见于网关返回的登录页）；不重试，也不带原始异常的文字"""
+
+
+class _HttpStatusError(Exception):
+    """只保留状态码与标准短语，不带响应体：网关页面里可能有 SSO 地址或 token"""
+
+    def __init__(self, status: int, reason: Optional[str]):
+        super().__init__(status)
+        self.status = status
+        self.description = f"HTTP {status} {reason or ''}".strip()
+
+
+def _request_limits(config: Dict) -> Tuple[float, int]:
+    timeout = config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        raise ValueError(f"llm.timeout_seconds 必须是正数: {timeout!r}")
+    max_retries = config.get("max_retries", DEFAULT_MAX_RETRIES)
+    if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
+        raise ValueError(f"llm.max_retries 必须是不小于 0 的整数: {max_retries!r}")
+    return timeout, max_retries
+
+
 async def call_llm(
     prompt: str, config: Dict, response_format: Optional[Dict] = None
 ) -> str:
@@ -168,6 +197,7 @@ async def call_llm(
     model = config.get("model")
     if not model:
         raise ValueError("未配置 llm.model")
+    timeout, max_retries = _request_limits(config)
     api_key = await _resolve_api_key(config)
 
     import aiohttp
@@ -189,17 +219,39 @@ async def call_llm(
 
     url = f"{base_url}/chat/completions"
 
-    async with aiohttp.ClientSession() as session:
-        async with session.post(url, headers=headers, json=payload) as resp:
-            if resp.status != 200:
-                text = await resp.text()
-                raise RuntimeError(f"LLM API错误: {resp.status} - {text}")
+    async def request_once() -> str:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, headers=headers, json=payload) as resp:
+                if resp.status != 200:
+                    raise _HttpStatusError(resp.status, resp.reason)
+                try:
+                    data = await resp.json()
+                    return data["choices"][0]["message"]["content"]
+                except (aiohttp.ClientError, ValueError, LookupError, TypeError):
+                    raise _BadResponseError() from None
 
-            data = await resp.json()
-            content = data["choices"][0]["message"]["content"]
+    for attempt in range(max_retries + 1):
+        if attempt:
+            await asyncio.sleep(min(2 ** (attempt - 1), MAX_BACKOFF_SECONDS))
+        try:
+            content = await asyncio.wait_for(request_once(), timeout)
+        except _BadResponseError:
+            raise RuntimeError("LLM API错误: 响应格式不符") from None
+        except _HttpStatusError as exc:
+            failure = exc.description
+            if exc.status not in RETRY_STATUSES:
+                raise RuntimeError(f"LLM API错误: {failure}") from None
+        except asyncio.TimeoutError:
+            failure = f"请求超时({timeout}s)"
+        except aiohttp.ClientError as exc:
+            failure = f"连接失败({type(exc).__name__})"
+        else:
             if response_format is None:
                 content = strip_outer_code_fence(content)
             return content
+
+    suffix = f"(已重试 {max_retries} 次)" if max_retries else ""
+    raise RuntimeError(f"LLM API错误: {failure}{suffix}") from None
 
 
 async def check_llm_available(config: Dict, timeout_seconds: int = 15) -> str:
