@@ -28,3 +28,17 @@ AI 驱动的 RSS 新闻聚合与推送系统，支持 400+ 信息源，使用 LL
 - 早报扩展板块设计（GitHub / HN / 洞察）→ [docs/extra-sections-design.md](docs/extra-sections-design.md)
 - agent 处理 issue 的约定 → [docs/agent-playbook.md](docs/agent-playbook.md)
 - 实施计划归档 → [docs/superpowers/plans/](docs/superpowers/plans/)
+
+## Agent skills
+
+### Issue tracker
+
+Issue 放在本仓库的 GitHub Issues（用 `gh` CLI），仓库公开，发出的内容人人可见。完整 spec 例外，按 `AGENTS.md` 写进 `docs/specs/`。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+默认的五个角色标签：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单一上下文：根目录一个 `GLOSSARY.md`，ADR 放 `docs/adr/`。见 `docs/agents/domain.md`。
