@@ -160,7 +160,7 @@ async def _trigger_immediate_push_error(config):
 async def _trigger_digest_error(config):
     with (
         patch(
-            "src.main.collect_entries_for_push",
+            "src.sections.rss.section.collect_entries_for_push",
             return_value=([dict(entry) for entry in MOCK_DIGEST_ENTRIES], []),
         ),
         patch("src.main.get_last_push_file", return_value=None),

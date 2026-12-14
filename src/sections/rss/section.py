@@ -1,18 +1,94 @@
-"""RSS 板块:沿用现有 collect_entries_for_push + compose_digest 流程
+"""RSS 板块:收集待推送条目(collect_entries_for_push),再用 compose_digest 汇总
 
 迁移自 src/main.py::run_push_job 中 RSS digest 部分,行为保持一致。
 """
 
-from datetime import datetime
-from typing import Dict, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Tuple
 
-from src.feedback.apply import load_feedback_preferences, render_preferences
+from src.config import get_timezone
+from src.feedback.apply import (
+    adjust_scores,
+    load_feedback_preferences,
+    render_preferences,
+)
 from src.llm import compose_digest, parse_digest_with_metadata
 from src.storage import (
     extract_push_time,
+    get_fetch_file,
     get_last_push_file,
     load_recent_push_content,
+    parse_time_to_local,
+    read_entries,
 )
+
+
+def collect_entries_for_push(
+    last_push_time: Optional[datetime],
+    context_days: int = 2,
+    min_score: int = 60,
+    data_dir: str = "news-data",
+    rules: Optional[List[Dict]] = None,
+    hot_threshold: int = 90,
+) -> tuple[List[Dict], List[Dict]]:
+    """
+    收集推送所需的条目，返回 (待推送条目, 上下文条目)
+
+    逻辑：
+    1. 获取 context_days 天内的所有条目
+    2. 按 min_score 过滤
+    3. push_time = max(last_push_time, now - 24h)
+    4. 晚于 push_time 的 → 待推送条目
+    5. 早于 push_time 的 → 上下文条目（用于LLM去重参考）
+    """
+    tz = get_timezone()
+    now = datetime.now(tz)
+
+    # 获取 context_days 天的所有条目
+    all_entries = []
+    today = now.date()
+    for i in range(context_days):
+        d = today - timedelta(days=i)
+        fetch_file = get_fetch_file(d, data_dir)
+        for entry in read_entries(fetch_file):
+            all_entries.append(entry)
+
+    print(
+        f"📋 收集总条目: {len(all_entries)} 条 , context_days: {context_days}, min_score:{min_score}"
+    )
+
+    # 按用户反馈规则调分（读时视图，不改写磁盘上的原始分）
+    all_entries = adjust_scores(all_entries, rules, hot_threshold)
+
+    # 按 min_score 过滤
+    qualified_entries = [e for e in all_entries if (e.get("score") or 0) >= min_score]
+    print(f"📋 过滤后条目: {len(qualified_entries)} 条 ")
+
+    # 计算推送时间边界：max(last_push_time, now - 24h)
+    past_24h = now - timedelta(hours=24)
+    push_cutoff = (
+        last_push_time if last_push_time and last_push_time > past_24h else past_24h
+    )
+
+    print(f"推送时间边界: {push_cutoff.strftime('%Y-%m-%d %H:%M:%S')}")
+
+    # 分割条目
+    to_push = []
+    context = []
+    # context 只供 LLM 做去重/历史参考,不需要 content/link/fetched_at 等大字段
+    CONTEXT_FIELDS = ("title", "source", "score", "summary", "tags", "published")
+
+    for entry in qualified_entries:
+        entry_time = parse_time_to_local(entry.get("fetched_at", ""))
+        if entry_time and entry_time > push_cutoff:
+            to_push.append(entry)
+        else:
+            context.append({k: entry.get(k) for k in CONTEXT_FIELDS})
+
+    # 上下文按分数排序，取前50
+    context = sorted(context, key=lambda x: x.get("score", 0), reverse=True)[:50]
+
+    return to_push, context
 
 
 async def run_rss_section(
@@ -27,9 +103,6 @@ async def run_rss_section(
         - metadata 字段:title / lead / highlights / profile=default / date
           早报场景下调用方可丢弃 metadata(由 insights 段覆盖)
     """
-    # 延迟 import 避免循环:Task 20-21 后 main.py 会反向 import run_rss_section
-    from src.main import collect_entries_for_push
-
     last_push_file = get_last_push_file()
     last_push_time = extract_push_time(last_push_file) if last_push_file else None
 

@@ -7,7 +7,7 @@ import pytest
 
 from src.config import get_timezone
 from tests.pytest.feedback_helpers import rule, write_preferences
-from src.main import collect_entries_for_push
+from src.sections.rss.section import collect_entries_for_push
 from src.sections.rss.section import run_rss_section
 from src.storage import get_fetch_file, save_fetch_file
 
@@ -74,7 +74,7 @@ async def test_rss_section_passes_rules_to_collect(sample_config, tmp_path):
         captured.update(kwargs)
         return ([{"link": "x", "title": "t", "score": 80}], [])
 
-    with patch("src.main.collect_entries_for_push", side_effect=fake_collect), patch(
+    with patch("src.sections.rss.section.collect_entries_for_push", side_effect=fake_collect), patch(
         "src.sections.rss.section.compose_digest", new=AsyncMock(return_value="### body")
     ), patch("src.sections.rss.section.load_recent_push_content", return_value=""), patch(
         "src.sections.rss.section.get_last_push_file", return_value=None

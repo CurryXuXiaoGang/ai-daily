@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from storage import (
+    parse_time_to_local,
     get_fetch_file,
     get_push_file,
     get_last_push_file,
@@ -255,3 +256,27 @@ class TestCleanupOldFiles:
 
         files = list(temp_dir.glob("push-*.md"))
         assert len(files) == 1
+
+
+class TestParseTimeToLocal:
+    """测试时间解析"""
+
+    def test_parse_iso_format(self, sample_config):
+        result = parse_time_to_local("2024-01-15T10:30:00+00:00", sample_config)
+        assert result is not None
+        assert result.year == 2024
+        assert result.month == 1
+        assert result.day == 15
+
+    def test_parse_with_z_suffix(self, sample_config):
+        result = parse_time_to_local("2024-01-15T10:30:00Z", sample_config)
+        assert result is not None
+        assert result.year == 2024
+
+    def test_parse_invalid_format(self, sample_config):
+        result = parse_time_to_local("not-a-date", sample_config)
+        assert result is None
+
+    def test_parse_none(self, sample_config):
+        result = parse_time_to_local("", sample_config)
+        assert result is None

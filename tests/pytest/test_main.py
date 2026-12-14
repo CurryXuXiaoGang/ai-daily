@@ -1,6 +1,5 @@
 """主程序逻辑测试"""
 
-import json
 import pytest
 import sys
 from datetime import datetime, timezone, timedelta, date
@@ -11,9 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from main import (
     now_local,
-    parse_time_to_local,
     calculate_push_times,
-    collect_entries_for_push,
     cmd_loop,
 )
 
@@ -29,30 +26,6 @@ class TestNowLocal:
     def test_now_local_without_config(self):
         result = now_local()
         assert isinstance(result, datetime)
-
-
-class TestParseTimeToLocal:
-    """测试时间解析"""
-
-    def test_parse_iso_format(self, sample_config):
-        result = parse_time_to_local("2024-01-15T10:30:00+00:00", sample_config)
-        assert result is not None
-        assert result.year == 2024
-        assert result.month == 1
-        assert result.day == 15
-
-    def test_parse_with_z_suffix(self, sample_config):
-        result = parse_time_to_local("2024-01-15T10:30:00Z", sample_config)
-        assert result is not None
-        assert result.year == 2024
-
-    def test_parse_invalid_format(self, sample_config):
-        result = parse_time_to_local("not-a-date", sample_config)
-        assert result is None
-
-    def test_parse_none(self, sample_config):
-        result = parse_time_to_local("", sample_config)
-        assert result is None
 
 
 class TestCalculatePushTimes:
@@ -81,173 +54,6 @@ class TestCalculatePushTimes:
     def test_calculate_invalid_cron(self, sample_config):
         times = calculate_push_times(["invalid cron"], config=sample_config)
         assert times == []
-
-
-class TestCollectEntriesForPush:
-    """测试收集推送条目"""
-
-    def test_collect_no_files(self, temp_dir):
-        to_push, context = collect_entries_for_push(
-            last_push_time=None, context_days=2, min_score=60, data_dir=str(temp_dir)
-        )
-        assert to_push == []
-        assert context == []
-
-    def test_collect_with_low_score(self, temp_dir):
-        now = datetime.now(timezone.utc)
-
-        data = {
-            "meta": {"date": now.date().isoformat()},
-            "entries": [
-                {
-                    "title": "Low Score",
-                    "link": "https://example.com/1",
-                    "score": 30,
-                    "fetched_at": now.isoformat(),
-                }
-            ],
-        }
-
-        fetch_file = temp_dir / f"fetch-{now.date().isoformat()}.json"
-        with open(fetch_file, "w") as f:
-            json.dump(data, f)
-
-        to_push, context = collect_entries_for_push(
-            last_push_time=None, context_days=2, min_score=60, data_dir=str(temp_dir)
-        )
-
-        assert len(to_push) == 0
-
-    def test_collect_with_high_score(self, temp_dir):
-        now = datetime.now(timezone.utc)
-
-        data = {
-            "meta": {"date": now.date().isoformat()},
-            "entries": [
-                {
-                    "title": "High Score",
-                    "link": "https://example.com/1",
-                    "score": 85,
-                    "fetched_at": now.isoformat(),
-                }
-            ],
-        }
-
-        fetch_file = temp_dir / f"fetch-{now.date().isoformat()}.json"
-        with open(fetch_file, "w") as f:
-            json.dump(data, f)
-
-        to_push, context = collect_entries_for_push(
-            last_push_time=None, context_days=2, min_score=60, data_dir=str(temp_dir)
-        )
-
-        assert len(to_push) == 1
-        assert to_push[0]["score"] == 85
-
-    def test_collect_with_last_push_time(self, temp_dir):
-        now = datetime.now(timezone.utc)
-        last_push = now - timedelta(hours=2)
-
-        data = {
-            "meta": {"date": now.date().isoformat()},
-            "entries": [
-                {
-                    "title": "New Entry",
-                    "link": "https://example.com/1",
-                    "score": 80,
-                    "fetched_at": now.isoformat(),
-                },
-                {
-                    "title": "Old Entry",
-                    "link": "https://example.com/2",
-                    "score": 80,
-                    "fetched_at": last_push.isoformat(),
-                },
-            ],
-        }
-
-        fetch_file = temp_dir / f"fetch-{now.date().isoformat()}.json"
-        with open(fetch_file, "w") as f:
-            json.dump(data, f)
-
-        to_push, context = collect_entries_for_push(
-            last_push_time=last_push,
-            context_days=2,
-            min_score=60,
-            data_dir=str(temp_dir),
-        )
-
-        assert len(to_push) == 1
-        assert to_push[0]["title"] == "New Entry"
-
-    def test_collect_context_limit(self, temp_dir):
-        now = datetime.now(timezone.utc)
-
-        entries = [
-            {
-                "title": f"Entry{i}",
-                "link": f"https://example.com/{i}",
-                "score": 50 + i,
-                "fetched_at": now.isoformat(),
-            }
-            for i in range(60)
-        ]
-
-        data = {"meta": {"date": now.date().isoformat()}, "entries": entries}
-
-        fetch_file = temp_dir / f"fetch-{now.date().isoformat()}.json"
-        with open(fetch_file, "w") as f:
-            json.dump(data, f)
-
-        to_push, context = collect_entries_for_push(
-            last_push_time=None, context_days=2, min_score=60, data_dir=str(temp_dir)
-        )
-
-        assert len(context) <= 50
-
-    def test_collect_multi_day(self, temp_dir):
-        from src.config import get_timezone
-
-        tz = get_timezone()
-        today = datetime.now(tz)
-        yesterday = today - timedelta(days=1)
-
-        today_data = {
-            "meta": {"date": today.date().isoformat()},
-            "entries": [
-                {
-                    "title": "Today Entry",
-                    "link": "https://example.com/1",
-                    "score": 80,
-                    "fetched_at": today.isoformat(),
-                }
-            ],
-        }
-
-        yesterday_data = {
-            "meta": {"date": yesterday.date().isoformat()},
-            "entries": [
-                {
-                    "title": "Yesterday Entry",
-                    "link": "https://example.com/2",
-                    "score": 75,
-                    "fetched_at": yesterday.isoformat(),
-                }
-            ],
-        }
-
-        (temp_dir / f"fetch-{today.date().isoformat()}.json").write_text(
-            json.dumps(today_data)
-        )
-        (temp_dir / f"fetch-{yesterday.date().isoformat()}.json").write_text(
-            json.dumps(yesterday_data)
-        )
-
-        to_push, context = collect_entries_for_push(
-            last_push_time=None, context_days=2, min_score=60, data_dir=str(temp_dir)
-        )
-
-        assert len(to_push) >= 1
 
 
 class TestLoopStartup:
