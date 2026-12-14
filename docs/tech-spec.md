@@ -175,6 +175,7 @@ deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudForm
 - 偏好段落经 `{user_preferences}` 占位符注入 5 个选择类提示词(score_batch / digest / section_github / section_hackernews_select / insights),无偏好时与改动前逐字一致
 - 订阅源增删叠加在 `config.json` 之上(`merge_sources(..., overlay)`),不改写 `config.json` 与 `resources/rss.opml`;屏蔽 = 在 `sources/block/` 新增文件
 - 应用**不转发被回复推送的文章原文**(外部抓取内容是提示词注入入口),只转发解析出的订阅源和文章链接
+- **新增订阅源的地址在校验阶段拒绝本机与内网**(只对 `sources/add/` 生效,`sources/block/` 不会被抓取;CI 的 `validate-preferences` 与运行时加载器共用同一处校验),防止 issue 请求让 Fargate 里的 fetch 去访问内部地址。关键是校验器与真正发请求的库(aiohttp/yarl、requests)必须读出同一个主机:地址部分只允许纯 ASCII,不含用户名、反斜杠、`%` 编码、空白,不允许 IPv6 字面量和无点主机名(会被 VPC 搜索域补全成内部地址),否则 `http://１２７.０.０.１/`、`http://127.0.0.1\@xcancel.com/` 这类写法会让两边看到不同的主机。局限:不做 DNS 解析,所以解析到内网的域名、公网地址重定向到内网都拦不住;若要补,得在 `fetcher.py` 的连接阶段做
 - Lambda 接口与项目无关(`project` / `source` / `dedupe_key`),issue 建在哪个仓库只由 `IssueRepo` 参数决定;当前指向本仓库,issue 内容(用户原话、回复所涉订阅源与链接)因此公开可见
 - agent 的约定见 `docs/agent-playbook.md`
 

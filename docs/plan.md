@@ -60,6 +60,7 @@
 | PR 上自动跑 pytest | 新增独立 workflow `pytest`（不带 paths 过滤），只在 PR 上运行 `tests/pytest`；暂不加入 `main` 保护的必选检查 | 此前 CI 只构建镜像和校验 `preferences/`，600+ 个测试从未在 CI 里跑过；改必选检查要改共享的分支保护设置，由管理员手动运行 `scripts/protect-main.sh`（并改 `CHECK`），不在这次 PR 里替用户做 |
 | agent 手册与实际行为不一致时 | 改手册去贴合 agent 的实际行为(分支 `agent/<简述>-<哈希>`、成功路径不加 `status:*` 标签、PR 正文用 `AGENTS.md` 四段、issue 由用户手动关闭),不要求 agent 改行为 | agent 的实现在 harness 项目里,不在本仓库;agent 处理过的 2 个 issue(#12、#15)与 3 个 agent PR(#10、#13、#16)表现一致(#8 是测试 issue、#11 没有 agent 活动,不计入),样本很小。代价:issue 要用户手动关;`status:needs-info` / `status:failed` 路径还没被观察到,手册里保留为"约定" |
 | README 里的配置示例 | 不再内嵌整份示例,只指向 `config.json.example`,字段说明留在后面的表格 | 示例是 `config.json.example` 的第二份拷贝,已经漂移过(prompts 还写着不存在的 `.txt`、抓取间隔与示例不符);只维护一份模板 |
+| 新增订阅源地址的 SSRF 防护 | 在偏好校验里拒绝本机与内网地址,只对 `sources/add/` 生效(`sources/block/` 不会被抓取)。地址部分只允许纯 ASCII、不含用户名/反斜杠/`%`/空白,不允许 IPv6 字面量和无点主机名;拒绝 `localhost`、`*.local`、`*.internal`、非公网 IPv4 以及 `2130706433`、`0x7f.1` 这类数字写法。不做 DNS 解析 | issue 请求可以让 agent 加一个订阅源,合并后 Fargate 里的 fetch 会去抓它并把响应交给 LLM,`http://169.254.169.254/` 之类地址原本能通过。**校验器与真正发请求的库必须读出同一个主机**:`urlparse` 与 yarl/requests 对全角数字、`\`、`%` 编码的理解不同,光判断 IP 段会被绕过,所以收紧到只剩两者一致的写法。比最初确认的"拒绝内网"更严,代价是带用户名的 URL 与中文域名(要写成 `xn--` 形式)不能再新增,已经用户确认。局限:解析到内网的域名、公网重定向到内网拦不住,要补得在 `fetcher.py` 的连接阶段做 |
 
 ## 开发进度
 
@@ -76,6 +77,12 @@
   - `README.md`、`docs/tech-spec.md`:不存在的 `prompts/score.txt` 等改为真实的 `prompts/score_batch.md`;抓取间隔——`schedule.fetch_interval_minutes` 是必填项、代码里没有默认值,`config.json.example` 是 60,README 里"默认 30 分钟"的两处(配置表、FAQ)改掉;配置示例块换成指向 `config.json.example`,`prompts` 一行补全 8 个键名
   - `docs/agent-playbook.md`:对照 agent 处理过的 issue #12、#15 与 PR #10、#13、#16 改成实际行为(#8 是测试 issue、#11 没有 agent 活动,不作证据)——分支 `agent/<简述>-<哈希>`;成功路径不加 `status:*` 标签,评论里的 `<!-- dsh-superagent:... -->` 只是回复去重标记;PR 正文用 `AGENTS.md` 四段;issue 由用户手动关闭(#12、#15 都是用户关的)。取代 12-13 条目里"待决定"的遗留
   - 未做,留给后续:`tech-spec.md` 头部的 `update: 2026-05-17`、模块表缺两个 feedback-sync 的 systemd 模板、本文件 2026-05-17 条目里已不存在的 `schedule.morning_cron`、systemd 部署路径的运维手册;`status:needs-info` / `status:failed` 路径未被观察到,手册仍按约定保留;术语表另见后续 PR
+- ✅ 代码审计后的修复 PR3：新增订阅源的地址拒绝本机与内网(SSRF)
+  - 改动在 `src/feedback/preferences.py` 的 `sources/add` 校验,CI 的 `validate-preferences` 与运行时加载器共用;规则与取舍见上面的决策记录。`docs/agent-playbook.md` 的限制说明、`docs/tech-spec.md` 的反馈约束同步
+  - 第一版只判断 IP 段,代码审查发现解析器不一致的绕过:全角数字 `１２７.０.０.１`、`。` 句点、`ⓛocalhost` 会让 aiohttp 连到本机;`127.0.0.1\@xcancel.com`、`%31%32%37.0.0.1` 会让 requests 连到本机。fetcher 的 `is_nitter_url` 对整个 URL 做子串匹配,URL 里任何位置出现 `xcancel.com` 都走 requests,所以这条路径很容易触发。已用 16.8 万个拼接出来的 URL 做差分模糊测试:修复前放行的 11.4 万个里 6.1 万个有解析分歧或落在内网,修复后放行的 1.1 万个里为 0
+  - 测试 99 个(此前 34 个)全部在 `validate_item` 这一个入口;循环 3 的 IPv6 用例和 `source_block` 不受限的用例没有先变红(`ipaddress` 与现有行为本来就满足),作为回归护栏保留。全量 697 个通过(632 + 新增 65)
+  - 已知问题,另开 PR:`preferences/` 里一个 URL 写成括号不匹配(如 `http://[::1/rss`),`urlparse` 抛出原始 `ValueError`,`scan_preferences` / `load_preferences` 整个崩溃,与"损坏的偏好文件按无偏好放行"的设计相反;`main` 上就有
+  - 没做:`fetcher.py` 连接阶段的防护(DNS 解析到内网、重定向到内网);`is_nitter_url` 的子串匹配(现在被地址校验兜住,但本身是个路由隐患);`.localdomain`、`.lan`、`.home.arpa` 等后缀(Fargate 里不会出现)
 
 **2026-12-13**
 
