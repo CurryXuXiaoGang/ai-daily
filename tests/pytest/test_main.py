@@ -74,7 +74,8 @@ class TestCalculatePushTimes:
     def test_calculate_with_offset(self, sample_config):
         times = calculate_push_times(["0 8 * * *"], offset_days=1, config=sample_config)
         assert len(times) == 1
-        expected_date = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+        local_tz = timezone(timedelta(hours=sample_config["schedule"]["timezone_hours"]))
+        expected_date = (datetime.now(local_tz) + timedelta(days=1)).date()
         assert times[0].date() == expected_date
 
     def test_calculate_invalid_cron(self, sample_config):

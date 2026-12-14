@@ -63,9 +63,11 @@
 
 **2026-12-14**
 
-- ✅ 代码审计后的修复 PR1：CI 跑 pytest，并修复 `TestMainStartup` 的 2 个坏测试
-  - 根因：这 2 个测试是 `main()` 改成 argparse 子命令之前写的，在 async 测试里直接调 `main()`；现在 `main()` 会读 `sys.argv`（pytest 的参数会让它 `SystemExit: 2`），内部还有 `asyncio.run`，无法在已运行的事件循环里调用。改为直接测 `cmd_loop(config)`（"先检查 LLM，失败则不启动循环、返回 1"这个行为本来就在这里），并断言返回码；生产代码不变，测试类改名为 `TestLoopStartup`
-  - 新增 `.github/workflows/pytest.yml`；全部 632 个测试通过（本机 `.venv` 与只装 `requirements.txt` 的干净虚拟环境各跑一次，均未设置 API key 与 webhook 环境变量）；workflow 本身未在 GitHub 上运行过，首次结果要看这个 PR 的检查
+- ✅ 代码审计后的修复 PR1：CI 跑 pytest，并修好 3 个会让 CI 失败或不稳定的测试
+  - `TestMainStartup` 的 2 个用例（12-08 已记为已知遗留）：它们是 `main()` 改成 argparse 子命令之前写的，在 async 测试里直接调 `main()`；现在 `main()` 会读 `sys.argv`（pytest 的参数会让它 `SystemExit: 2`），内部还有 `asyncio.run`，无法在已运行的事件循环里调用。改为直接测 `cmd_loop(config)`（"先检查 LLM，失败则不启动循环、返回 1"这个行为本来就在这里），并断言返回码；生产代码不变，测试类改名为 `TestLoopStartup`
+  - `TestCalculatePushTimes::test_calculate_with_offset`（12-09 已记为已知遗留）：期望日期按 UTC 算、被测代码按 `timezone_hours`（UTC+8）算，UTC 16:00–24:00 之间两边差一天而失败。GitHub 的 runner 用 UTC 时钟，不修的话加上 CI 后每天约 8 小时会变红。改为按配置的时区算期望日期；`src/` 不变
+  - 新增 `.github/workflows/pytest.yml`。全部 632 个测试通过：本机 `.venv`、只装 `requirements.txt` 的干净虚拟环境、再加 `TZ=UTC`（模拟 runner）各跑一次，均未设置 API key 与 webhook 环境变量。另在 freezegun 冻结的 5 个 UTC 时刻（含 12-31 跨年）复验，修复前后只有 `test_calculate_with_offset` 在 UTC 16:00 之后由红变绿；冻结时钟下 `test_get_timezone_no_timezone_hours` 会失败，是 freezegun 让 `astimezone` 返回 dateutil 的 `tzlocal()` 造成的假象，真实时钟下通过。freezegun 只装在临时虚拟环境里，没有加进项目依赖
+  - workflow 本身未在 GitHub 上运行过，首次结果要看这个 PR 的检查
   - 未做：没有把 `pytest` 设为 `main` 的必选检查（需管理员改分支保护），见上面的决策记录；`tests/*.py` 里需要真实网络的手测脚本与 pytest 的隔离、ruff/mypy 配置留给后续 PR
 
 **2026-12-13**

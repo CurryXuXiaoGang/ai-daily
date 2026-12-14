@@ -1,6 +1,6 @@
 name: pytest
 
-# 不加 paths 过滤，原因同 validate-preferences：若日后设为必选检查，带过滤的 PR 会一直等待。
+# 不加 paths 过滤：它还不是必选检查，但一旦设为必选，带过滤的 PR 会一直等待它而无法合并。
 on:
   pull_request:
 
