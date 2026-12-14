@@ -293,6 +293,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 ### 日志
 
 - 所有 stdout/stderr 进入 journald 命名空间 `dnews`，与系统其他服务隔离
+- fetch / push 任务失败时先向 stderr 输出完整 traceback，再输出现有的 `❌ … 任务失败` 行（失败输出的最后一行）
 - 查询：`journalctl --namespace=dnews -u dnews-fetch -f`
 - 卸载不会清理历史日志，需要时手动 `journalctl --namespace=dnews --vacuum-time=1s`
 
