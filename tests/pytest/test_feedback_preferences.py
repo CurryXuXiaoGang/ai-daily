@@ -232,6 +232,13 @@ def test_accepted_source_url_has_the_same_host_for_the_validator_and_aiohttp(url
     assert urlparse(url).hostname == URL(url).host
 
 
+@pytest.mark.parametrize("kind", ["source_add", "source_block"])
+@pytest.mark.parametrize("url", ["http://[::1/rss", "http://[::g]/rss", "http://[/rss"])
+def test_unparseable_url_is_a_preference_error_not_a_crash(kind, url):
+    with pytest.raises(PreferenceError):
+        validate_item(kind, {"title": "t", "xmlUrl": url})
+
+
 def test_source_block_needs_only_url():
     item = validate_item("source_block", {"xmlUrl": "http://x.com/rss"})
     assert item == {"title": "", "xmlUrl": "http://x.com/rss"}
@@ -277,6 +284,36 @@ def test_invalid_files_are_skipped_with_warning(tmp_path, capsys):
     assert [r["id"] for r in prefs.score_rules] == ["r-test-1"]
     out = capsys.readouterr().out
     assert "⚠️ 偏好文件问题:" in out and "r-bad.json" in out and "r-worse.json" in out
+
+
+# 5000 位超过 Python 默认的 4300 位整数转换上限，10 万层嵌套超过默认递归深度
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"title": "t", "xmlUrl": "https://a.com/rss"}'.encode("utf-16"),
+        b"\xff\xfe\x00",
+        b'{"title": "t", "xmlUrl": "https://a.com/rss", "source_issue": ' + b"9" * 5000 + b"}",
+        b"[" * 100000,
+    ],
+    ids=["utf16", "garbage-bytes", "huge-integer", "deep-nesting"],
+)
+def test_unreadable_files_are_skipped_with_warning(tmp_path, capsys, content):
+    root = write_preferences(tmp_path, add=[{"title": "S", "xmlUrl": "http://s.com/rss"}])
+    (tmp_path / "sources" / "add" / "s-bad.json").write_bytes(content)
+    prefs = load_preferences(root)
+    assert [s["id"] for s in prefs.sources_add] == ["s-test-1"]
+    out = capsys.readouterr().out
+    assert "⚠️ 偏好文件问题:" in out and "s-bad.json" in out
+
+
+def test_warning_about_unencodable_content_does_not_crash_the_loader(tmp_path, capsys):
+    root = write_preferences(tmp_path, rules=[rule(["ok"], 10)])
+    (tmp_path / "rules" / "r-bad.json").write_bytes(
+        b'{"keywords": ["a"], "delta": 10, "\\ud800bad": 1}'
+    )
+    prefs = load_preferences(root)
+    assert [r["id"] for r in prefs.score_rules] == ["r-test-1"]
+    assert "r-bad.json" in capsys.readouterr().out
 
 
 def test_block_wins_over_add_for_same_url(tmp_path, capsys):
