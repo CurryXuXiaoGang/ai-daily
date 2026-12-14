@@ -101,7 +101,7 @@
   - 搬到 `src/sections/rss/section.py`:它在生产代码里只有 RSS 板块一个调用方(`main.py` 自己不调用),也是 `docs/extra-sections-design.md` 最初的设计("把现有 `collect_entries_for_push` + `compose_digest` 流程搬入"),当时为避免循环引用才留在 `main.py`、在板块里延迟导入。它依赖的 `parse_time_to_local` 搬到 `src/storage.py`(解析存储条目里的 `fetched_at`;生产代码里只有这个函数在用,若留在 `main.py` 新位置还得反过来导入 `main`,循环只是换了个地方)。被否决的替代:新建 `src/collector.py`(为一个函数多一个模块)、放进 `storage.py`(底层存储会依赖反馈层的 `adjust_scores`,而且它已经 546 行)
   - 函数体逐字节不变;去掉 `run_rss_section` 里的延迟导入;5 个测试文件和 1 个手动脚本里的导入与 `patch("src.main.collect_entries_for_push")` 改到新位置;`test_main.py` 里测这两个函数的测试跟着搬到 `test_sections_rss.py` 和 `test_storage.py`
   - 为什么:之前 `run_rss_section` 每次运行都要从 `main` 导入,于是要测 RSS 板块就得拉起整个 CLI(含 `load_dotenv()` 和所有其他板块),`main` 与板块之间有一条隐藏的反向依赖
-  - 验证:纯搬移,没有新增测试,全量搬前搬后都是 743 个通过;`ruff` 的 F 规则结果前后一致(都是 1 条原有的);同一个脚本对 `main` 与本分支各跑一次 `run_rss_section`,调用后 `src.main` 是否已被加载:`main` 上是 `True`,本分支是 `False`,返回值相同
+  - 验证:纯搬移,没有新增测试,全量搬前搬后都是 743 个通过;`ruff` 的 F 规则对 9 个改动文件的结果前后一致(各 9 条原有的)——第一次对比我没验证对:zsh 不会拆分未加引号的 `$FILES`,ruff 实际只收到一个不存在的路径,所以两边才都"报 1 条";代码审查指出 `main.py` 搬走函数后留下 `Optional`、`adjust_scores`、`read_entries` 三个无用导入,已删除并重新对比;同一个脚本对 `main` 与本分支各跑一次 `run_rss_section`,调用后 `src.main` 是否已被加载:`main` 上是 `True`,本分支是 `False`,返回值相同
   - 没做,另议:`state_sync` ↔ `feedback/cursor` 之间的另一处循环导入;`llm.py` / `main.py` 的整体拆分;github / hackernews / insights 板块里"延迟 import,Task N"的陈旧注释
 
 **2026-12-13**

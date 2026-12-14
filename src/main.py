@@ -5,7 +5,7 @@ import asyncio
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 # 加载 .env 文件
 from dotenv import load_dotenv
@@ -19,7 +19,6 @@ from croniter import croniter
 from src.config import get_timezone, load_config, merge_sources
 from src.fetcher import fetch_all_feeds
 from src.feedback.apply import (
-    adjust_scores,
     load_feedback_preferences,
     render_preferences,
     select_hot_entries,
@@ -46,7 +45,6 @@ from src.storage import (
     load_existing_links,
     load_recent_notify_content,
     load_recent_push_content,
-    read_entries,
     save_notify_file,
     save_push_file,
 )

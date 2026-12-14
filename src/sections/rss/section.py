@@ -1,4 +1,4 @@
-"""RSS 板块:沿用现有 collect_entries_for_push + compose_digest 流程
+"""RSS 板块:收集待推送条目(collect_entries_for_push),再用 compose_digest 汇总
 
 迁移自 src/main.py::run_push_job 中 RSS digest 部分,行为保持一致。
 """
