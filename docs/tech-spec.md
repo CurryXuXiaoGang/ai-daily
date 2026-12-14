@@ -265,6 +265,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 - `STATE_BUCKET` 未设置时，`state_sync` 的所有入口都是 no-op，本地与 systemd 部署行为不变。
 - fetch / push 开始前拉取 `news-data/` 失败会终止任务（缺少历史数据会重复推送）；结束后回传失败使本次任务失败。
+- fetch / push 任务抛异常时，`cmd_fetch` / `cmd_push` 先把完整 traceback 打到 stderr，再打印 `❌ … 任务失败: {e}` 行，返回码为 1；`❌` 行是失败输出的最后一行。其他 `cmd_*` 不打 traceback。
 - 游标：`save_cursor` 写本地成功后由单线程池异步镜像到 `feedback/cursor.json`，失败只警告；服务启动前 `ExecStartPre` 在本地缺失时从 S3 恢复。
 - Lightsail 的 `dnews-feedback-sync.timer` 每 10 分钟下载 S3 的 `fetch-*.json`（来源反查要读）并 `git pull`；仅当 `src/`、`prompts/`、依赖文件变化时标记重启，`preferences/` 变化不用重启。
 - 已知限制：Scheduler 不检查上一次任务是否还在跑，fetch 超过调度间隔才会重叠。
