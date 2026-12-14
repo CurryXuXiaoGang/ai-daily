@@ -47,6 +47,17 @@ VALID = {
 }
 
 
+CLOUDWATCH = {
+    **VALID,
+    "source": "cloudwatch",
+    "dedupe_key": "fetch:0123456789ab:20261214",
+    "title": "[故障] fetch 任务失败: boom",
+    "summary": "❌ Fetch 任务失败: boom",
+    "text": 'Traceback (most recent call last):\n  File "<module>", line 1\nRuntimeError: boom\n❌ Fetch 任务失败: boom',
+    "context": {"job": "fetch", "log_group": "/ecs/ai-daily"},
+}
+
+
 class FakeGitHub:
     def __init__(self, search_items=None, error=None):
         self.calls = []
@@ -152,17 +163,6 @@ def test_discord_body_is_byte_identical_to_the_pre_cloudwatch_rendering(mod, mon
         '<!-- curry-issue:v1 {"v": 1, "project": "ai-daily", "source": "discord", '
         '"dedupe_key": "ai-daily/discord/43", "context": {}} -->'
     )
-
-
-CLOUDWATCH = {
-    **VALID,
-    "source": "cloudwatch",
-    "dedupe_key": "fetch:0123456789ab:20261214",
-    "title": "[故障] fetch 任务失败: boom",
-    "summary": "❌ Fetch 任务失败: boom",
-    "text": 'Traceback (most recent call last):\n  File "<module>", line 1\nRuntimeError: boom\n❌ Fetch 任务失败: boom',
-    "context": {"job": "fetch", "log_group": "/ecs/ai-daily"},
-}
 
 
 def test_cloudwatch_body_renders_the_text_as_a_log_snippet_in_a_code_fence(mod, monkeypatch):
