@@ -232,6 +232,13 @@ def test_accepted_source_url_has_the_same_host_for_the_validator_and_aiohttp(url
     assert urlparse(url).hostname == URL(url).host
 
 
+@pytest.mark.parametrize("kind", ["source_add", "source_block"])
+@pytest.mark.parametrize("url", ["http://[::1/rss", "http://[::g]/rss", "http://[/rss"])
+def test_unparseable_url_is_a_preference_error_not_a_crash(kind, url):
+    with pytest.raises(PreferenceError):
+        validate_item(kind, {"title": "t", "xmlUrl": url})
+
+
 def test_source_block_needs_only_url():
     item = validate_item("source_block", {"xmlUrl": "http://x.com/rss"})
     assert item == {"title": "", "xmlUrl": "http://x.com/rss"}

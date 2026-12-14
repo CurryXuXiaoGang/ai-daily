@@ -81,8 +81,12 @@
   - 改动在 `src/feedback/preferences.py` 的 `sources/add` 校验,CI 的 `validate-preferences` 与运行时加载器共用;规则与取舍见上面的决策记录。`docs/agent-playbook.md` 的限制说明、`docs/tech-spec.md` 的反馈约束同步
   - 第一版只判断 IP 段,代码审查发现解析器不一致的绕过:全角数字 `１２７.０.０.１`、`。` 句点、`ⓛocalhost` 会让 aiohttp 连到本机;`127.0.0.1\@xcancel.com`、`%31%32%37.0.0.1` 会让 requests 连到本机。fetcher 的 `is_nitter_url` 对整个 URL 做子串匹配,URL 里任何位置出现 `xcancel.com` 都走 requests,所以这条路径很容易触发。已用 16.8 万个拼接出来的 URL 做差分模糊测试:修复前放行的 11.4 万个里 6.1 万个有解析分歧或落在内网,修复后放行的 1.1 万个里为 0
   - 测试 99 个(此前 34 个)全部在 `validate_item` 这一个入口;循环 3 的 IPv6 用例和 `source_block` 不受限的用例没有先变红(`ipaddress` 与现有行为本来就满足),作为回归护栏保留。全量 697 个通过(632 + 新增 65)
-  - 已知问题,另开 PR:`preferences/` 里一个 URL 写成括号不匹配(如 `http://[::1/rss`),`urlparse` 抛出原始 `ValueError`,`scan_preferences` / `load_preferences` 整个崩溃,与"损坏的偏好文件按无偏好放行"的设计相反;`main` 上就有
+  - 已知问题,另开 PR(已在下一条处理):`preferences/` 里一个 URL 写成括号不匹配(如 `http://[::1/rss`),`urlparse` 抛出原始 `ValueError`,`scan_preferences` / `load_preferences` 整个崩溃,与"损坏的偏好文件按无偏好放行"的设计相反;`main` 上就有
   - 没做:`fetcher.py` 连接阶段的防护(DNS 解析到内网、重定向到内网);`is_nitter_url` 的子串匹配(现在被地址校验兜住,但本身是个路由隐患);`.localdomain`、`.lan`、`.home.arpa` 等后缀(Fargate 里不会出现)
+- ✅ 代码审计后的小修复:格式错误的订阅源地址不再让偏好加载器崩溃
+  - 根因:`_url` 里的 `urlparse` 对括号不匹配的地址(`http://[::1/rss`、`http://[::g]/rss`、`http://[/rss`)抛出原始 `ValueError`,不是 `PreferenceError`,`scan_preferences` 只捕获后者。一个这样的文件会让 fetch / push 的每次启动都在读偏好时崩溃,而设计是"损坏按无偏好放行"。`validate_preferences.py` 在 CI 里也只是抛堆栈退出
+  - 修复:在 `_url` 里把 `ValueError` 转成 `PreferenceError`,`sources/add` 与 `sources/block` 共用。现在加载器跳过坏文件并警告、保留好文件,CI 脚本给出一条清楚的错误。测试走同一个 `validate_item` 入口,先确认变红再改
+  - 因为改的是 PR3 刚改过的同一个函数,这个分支从 PR3 切出,PR3 合并后再 rebase 到 `main`
 
 **2026-12-13**
 

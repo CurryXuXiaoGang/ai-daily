@@ -76,7 +76,10 @@ def _is_public_host(host: str) -> bool:
 
 def _url(data: Dict, key: str, *, public_only: bool = False) -> str:
     value = _str(data, key, 500)
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        raise PreferenceError(f"{key} 不是合法的链接") from None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise PreferenceError(f"{key} 必须是 http/https 链接")
     if public_only:
