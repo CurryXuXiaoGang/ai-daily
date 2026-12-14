@@ -397,7 +397,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `关注 @karpathy` / 发一个博客链接 | agent 验证 RSS 可用后在 `preferences/sources/add/` 新增文件 |
 | `撤销刚才那个` / `删除某条规则` | agent 删除对应文件，或关闭尚未合并的 PR |
 
-机器人会回复 issue 编号和链接。agent 遇到歧义时会在 issue 里评论并打 `status:needs-info`，请在 GitHub 上回复。设计详见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
+机器人会回复 issue 编号和链接。agent 遇到歧义时会在 issue 里评论追问，请在 GitHub 上回复。设计详见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
 
 ### sections (早报扩展板块)
 

@@ -57,7 +57,7 @@
 | 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
 | OIDC 信任的 sub 格式 | 部署角色信任条件的 `sub` 用 immutable subject 格式 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，由管理员栈参数 `GitHubSubjectPrefix` 提供 | 该账号的仓库启用了 immutable subject，令牌 `sub` 带数字 ID，只写名字的旧格式会被拒绝（首次部署即因此失败）；带 ID 的格式也不会被同名重建的仓库冒用 |
 | Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀（含 `config/config.json`）、读 `common_secret` | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
-| agent 手册与实际行为不一致时 | 改手册去贴合 agent 的实际行为(分支 `agent/<简述>-<哈希>`、成功路径不加 `status:*` 标签、PR 正文用 `AGENTS.md` 四段、issue 由用户手动关闭),不要求 agent 改行为 | agent 的实现在 harness 项目里,不在本仓库;4 个 issue(#8、#11、#12、#15)与 3 个 agent PR(#10、#13、#16)表现一致。代价:issue 要用户手动关;`status:needs-info` / `status:failed` 路径还没被观察到,手册里保留为"约定" |
+| agent 手册与实际行为不一致时 | 改手册去贴合 agent 的实际行为(分支 `agent/<简述>-<哈希>`、成功路径不加 `status:*` 标签、PR 正文用 `AGENTS.md` 四段、issue 由用户手动关闭),不要求 agent 改行为 | agent 的实现在 harness 项目里,不在本仓库;agent 处理过的 2 个 issue(#12、#15)与 3 个 agent PR(#10、#13、#16)表现一致(#8 是测试 issue、#11 没有 agent 活动,不计入),样本很小。代价:issue 要用户手动关;`status:needs-info` / `status:failed` 路径还没被观察到,手册里保留为"约定" |
 | README 里的配置示例 | 不再内嵌整份示例,只指向 `config.json.example`,字段说明留在后面的表格 | 示例是 `config.json.example` 的第二份拷贝,已经漂移过(prompts 还写着不存在的 `.txt`、抓取间隔与示例不符);只维护一份模板 |
 
 ## 开发进度
@@ -67,7 +67,7 @@
 - ✅ 代码审计后的修复 PR2：订正文档里的过时事实，agent 手册对齐实际行为
   - `CLAUDE.md`:企业微信 → 飞书;Python 3.10+ → 3.12+(与 `pyproject.toml`、`.python-version`、Dockerfile 一致);去掉并不存在的依赖 `openai`,依赖改为指向 `pyproject.toml`;"构建：pip" 改为包管理 uv(Docker 镜像内用 pip 装 `requirements.txt`);"MVP"阶段说明更新;文档索引补上 `docs/agent-playbook.md`
   - `README.md`、`docs/tech-spec.md`:不存在的 `prompts/score.txt` 等改为真实的 `prompts/score_batch.md`;抓取间隔——`schedule.fetch_interval_minutes` 是必填项、代码里没有默认值,`config.json.example` 是 60,README 里"默认 30 分钟"的两处(配置表、FAQ)改掉;配置示例块换成指向 `config.json.example`,`prompts` 一行补全 8 个键名
-  - `docs/agent-playbook.md`:对照 issue #8、#11、#12、#15 与 PR #10、#13、#16 改成实际行为——分支 `agent/<简述>-<哈希>`;成功路径不加 `status:*` 标签,评论里的 `<!-- dsh-superagent:... -->` 只是回复去重标记;PR 正文用 `AGENTS.md` 四段;issue 由用户手动关闭(#12、#15 都是用户关的)。取代 12-13 条目里"待决定"的遗留
+  - `docs/agent-playbook.md`:对照 agent 处理过的 issue #12、#15 与 PR #10、#13、#16 改成实际行为(#8 是测试 issue、#11 没有 agent 活动,不作证据)——分支 `agent/<简述>-<哈希>`;成功路径不加 `status:*` 标签,评论里的 `<!-- dsh-superagent:... -->` 只是回复去重标记;PR 正文用 `AGENTS.md` 四段;issue 由用户手动关闭(#12、#15 都是用户关的)。取代 12-13 条目里"待决定"的遗留
   - 未做,留给后续:`tech-spec.md` 头部的 `update: 2026-05-17`、模块表缺两个 feedback-sync 的 systemd 模板、本文件 2026-05-17 条目里已不存在的 `schedule.morning_cron`、systemd 部署路径的运维手册;`status:needs-info` / `status:failed` 路径未被观察到,手册仍按约定保留;术语表另见后续 PR
 
 **2026-12-13**

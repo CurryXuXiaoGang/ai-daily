@@ -13,11 +13,11 @@
 
 ## 发现与认领
 
-本节按 agent 的实际行为写成（2026-12-14 对照 issue #8、#11、#12、#15 和 PR #10、#13、#16 核对）。这些都是成功路径；「需要澄清」「失败」两行尚未观察到 agent 实际走过，仍是约定。
+本节按 agent 的实际行为写成（2026-12-14 对照 agent 处理过的 issue #12、#15 和 PR #10、#13、#16 核对，样本很少）。这些都是成功路径；「需要澄清」「失败」两行尚未观察到 agent 实际走过，仍是约定。
 
 | 步骤 | 动作 |
 |---|---|
-| 发现 | 本仓库里带 `project:ai-daily` 的开放 issue（issue 与 PR 同仓库：REST 的 issues 列表也会返回 PR，要排除；`gh issue list` 不会） |
+| 发现 | 本仓库里带 `project:ai-daily` 的开放 issue，排除已带 `status:needs-info` 或 `status:failed` 的（这两个标签表示在等用户回复或需人工处理，见下面两行）（issue 与 PR 同仓库：REST 的 issues 列表也会返回 PR，要排除；`gh issue list` 不会） |
 | 认领 | 在 issue 里评论回执，说明要做什么。**不加 `status:*` 标签**；评论末尾的 `<!-- dsh-superagent:<id> -->` 只用于回复去重，不承载状态 |
 | 成功 | 评论 PR 链接，不加标签 |
 | 需要澄清 | 约定：加 `status:needs-info`，在 issue 里评论具体要问什么（例如多个候选源让用户选）；用户在 GitHub 上回复后，agent 移除该标签并重新处理 |
