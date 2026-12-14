@@ -53,6 +53,8 @@
         "apiKeyName": "DEEPSEEK_API_KEY",
         "max_prompt_chars": 150000,
         "max_concurrent_batches": 3,
+        "timeout_seconds": 120,
+        "max_retries": 3,
         "prompts": {
             "score_batch": "prompts/score_batch.md",
             "immediate_push": "prompts/immediate_push.md",
