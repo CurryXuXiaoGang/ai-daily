@@ -319,7 +319,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 测试入口分两类，详细命令参考 `README.md` 与 `tests/` 目录：
 
-- `tests/pytest/`：单元/集成测试，CI 友好，`uv run pytest tests/pytest/` 一键跑
+- `tests/pytest/`：单元/集成测试，`uv run pytest tests/pytest/` 一键跑；PR 上由 `.github/workflows/pytest.yml` 自动运行（目前不是 `main` 保护的必选检查）
 - `tests/*.py`：交互式实操脚本（`fetch_news.py` / `push_news.py` / `run_llm_test.py` 等），针对真实 RSS 与 LLM 做端到端验证，用于调参和手测
 
 ## 相关文档

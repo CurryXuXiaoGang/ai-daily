@@ -14,7 +14,7 @@ from main import (
     parse_time_to_local,
     calculate_push_times,
     collect_entries_for_push,
-    main as run_main,
+    cmd_loop,
 )
 
 
@@ -74,7 +74,8 @@ class TestCalculatePushTimes:
     def test_calculate_with_offset(self, sample_config):
         times = calculate_push_times(["0 8 * * *"], offset_days=1, config=sample_config)
         assert len(times) == 1
-        expected_date = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+        local_tz = timezone(timedelta(hours=sample_config["schedule"]["timezone_hours"]))
+        expected_date = (datetime.now(local_tz) + timedelta(days=1)).date()
         assert times[0].date() == expected_date
 
     def test_calculate_invalid_cron(self, sample_config):
@@ -249,27 +250,28 @@ class TestCollectEntriesForPush:
         assert len(to_push) >= 1
 
 
-class TestMainStartup:
-    """测试主程序启动流程"""
+class TestLoopStartup:
+    """测试 loop 子命令的启动流程"""
 
     @pytest.mark.asyncio
-    async def test_main_checks_llm_before_starting_loops(self, sample_config):
-        with patch("main.load_config", return_value=sample_config), patch(
+    async def test_loop_checks_llm_before_starting_loops(self, sample_config):
+        with patch(
             "main.check_llm_available", new_callable=AsyncMock
         ) as mock_check, patch(
             "main.fetch_loop", new_callable=AsyncMock
         ) as mock_fetch_loop, patch(
             "main.push_loop", new_callable=AsyncMock
         ) as mock_push_loop:
-            await run_main()
+            exit_code = await cmd_loop(sample_config)
 
+        assert exit_code == 0
         mock_check.assert_awaited_once_with(sample_config["llm"])
         mock_fetch_loop.assert_awaited_once_with(sample_config)
         mock_push_loop.assert_awaited_once_with(sample_config)
 
     @pytest.mark.asyncio
-    async def test_main_exits_when_llm_health_check_fails(self, sample_config):
-        with patch("main.load_config", return_value=sample_config), patch(
+    async def test_loop_exits_when_llm_health_check_fails(self, sample_config):
+        with patch(
             "main.check_llm_available", new_callable=AsyncMock
         ) as mock_check, patch(
             "main.fetch_loop", new_callable=AsyncMock
@@ -278,8 +280,9 @@ class TestMainStartup:
         ) as mock_push_loop:
             mock_check.side_effect = RuntimeError("health failed")
 
-            await run_main()
+            exit_code = await cmd_loop(sample_config)
 
+        assert exit_code == 1
         mock_check.assert_awaited_once_with(sample_config["llm"])
         mock_fetch_loop.assert_not_called()
         mock_push_loop.assert_not_called()

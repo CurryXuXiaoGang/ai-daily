@@ -57,6 +57,7 @@
 | 部署权限边界 | 管理员栈 `ai-daily-ci` 一次性创建 ECR、OIDC 部署角色、CloudFormation 服务角色;CI 只能构建、部署、传递服务角色;集群与网络 ID 放 GitHub Actions 变量而非 `ImportValue` | 部署角色本身不含 IAM 管理权限;不给 mysecretary 的栈增加依赖,也不把环境 ID 写进仓库 |
 | OIDC 信任的 sub 格式 | 部署角色信任条件的 `sub` 用 immutable subject 格式 `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main`，由管理员栈参数 `GitHubSubjectPrefix` 提供 | 该账号的仓库启用了 immutable subject，令牌 `sub` 带数字 ID，只写名字的旧格式会被拒绝（首次部署即因此失败）；带 ID 的格式也不会被同名重建的仓库冒用 |
 | Lightsail 上的长期密钥 | IAM 用户 `aidaily` 的访问密钥放在机器上,权限收窄到调用该 Lambda、读写 S3 前缀（含 `config/config.json`）、读 `common_secret` | Lightsail 不能绑实例角色;密钥由用户自己生成保管,机器出问题时在 IAM 作废 |
+| PR 上自动跑 pytest | 新增独立 workflow `pytest`（不带 paths 过滤），只在 PR 上运行 `tests/pytest`；暂不加入 `main` 保护的必选检查 | 此前 CI 只构建镜像和校验 `preferences/`，600+ 个测试从未在 CI 里跑过；改必选检查要改共享的分支保护设置，由管理员手动运行 `scripts/protect-main.sh`（并改 `CHECK`），不在这次 PR 里替用户做 |
 | agent 手册与实际行为不一致时 | 改手册去贴合 agent 的实际行为(分支 `agent/<简述>-<哈希>`、成功路径不加 `status:*` 标签、PR 正文用 `AGENTS.md` 四段、issue 由用户手动关闭),不要求 agent 改行为 | agent 的实现在 harness 项目里,不在本仓库;agent 处理过的 2 个 issue(#12、#15)与 3 个 agent PR(#10、#13、#16)表现一致(#8 是测试 issue、#11 没有 agent 活动,不计入),样本很小。代价:issue 要用户手动关;`status:needs-info` / `status:failed` 路径还没被观察到,手册里保留为"约定" |
 | README 里的配置示例 | 不再内嵌整份示例,只指向 `config.json.example`,字段说明留在后面的表格 | 示例是 `config.json.example` 的第二份拷贝,已经漂移过(prompts 还写着不存在的 `.txt`、抓取间隔与示例不符);只维护一份模板 |
 
@@ -64,6 +65,12 @@
 
 **2026-12-14**
 
+- ✅ 代码审计后的修复 PR1：CI 跑 pytest，并修好 3 个会让 CI 失败或不稳定的测试
+  - `TestMainStartup` 的 2 个用例（12-08 已记为已知遗留）：它们是 `main()` 改成 argparse 子命令之前写的，在 async 测试里直接调 `main()`；现在 `main()` 会读 `sys.argv`（pytest 的参数会让它 `SystemExit: 2`），内部还有 `asyncio.run`，无法在已运行的事件循环里调用。改为直接测 `cmd_loop(config)`（"先检查 LLM，失败则不启动循环、返回 1"这个行为本来就在这里），并断言返回码；生产代码不变，测试类改名为 `TestLoopStartup`
+  - `TestCalculatePushTimes::test_calculate_with_offset`（12-09 已记为已知遗留）：期望日期按 UTC 算、被测代码按 `timezone_hours`（UTC+8）算，UTC 16:00–24:00 之间两边差一天而失败。GitHub 的 runner 用 UTC 时钟，不修的话加上 CI 后每天约 8 小时会变红。改为按配置的时区算期望日期；`src/` 不变
+  - 新增 `.github/workflows/pytest.yml`。全部 632 个测试通过：本机 `.venv`、只装 `requirements.txt` 的干净虚拟环境、再加 `TZ=UTC`（模拟 runner）各跑一次，均未设置 API key 与 webhook 环境变量。另在 freezegun 冻结的 5 个 UTC 时刻（含 12-31 跨年）复验，修复前后只有 `test_calculate_with_offset` 在 UTC 16:00 之后由红变绿；冻结时钟下 `test_get_timezone_no_timezone_hours` 会失败，是 freezegun 让 `astimezone` 返回 dateutil 的 `tzlocal()` 造成的假象，真实时钟下通过。freezegun 只装在临时虚拟环境里，没有加进项目依赖
+  - workflow 在 GitHub 上的首次运行（PR #17 的检查）通过，用时 22 秒
+  - 未做：没有把 `pytest` 设为 `main` 的必选检查（需管理员改分支保护），见上面的决策记录；`tests/*.py` 里需要真实网络的手测脚本与 pytest 的隔离、ruff/mypy 配置留给后续 PR
 - ✅ 代码审计后的修复 PR2：订正文档里的过时事实，agent 手册对齐实际行为
   - `CLAUDE.md`:企业微信 → 飞书;Python 3.10+ → 3.12+(与 `pyproject.toml`、`.python-version`、Dockerfile 一致);去掉并不存在的依赖 `openai`,依赖改为指向 `pyproject.toml`;"构建：pip" 改为包管理 uv(Docker 镜像内用 pip 装 `requirements.txt`);"MVP"阶段说明更新;文档索引补上 `docs/agent-playbook.md`
   - `README.md`、`docs/tech-spec.md`:不存在的 `prompts/score.txt` 等改为真实的 `prompts/score_batch.md`;抓取间隔——`schedule.fetch_interval_minutes` 是必填项、代码里没有默认值,`config.json.example` 是 60,README 里"默认 30 分钟"的两处(配置表、FAQ)改掉;配置示例块换成指向 `config.json.example`,`prompts` 一行补全 8 个键名
