@@ -1,0 +1,220 @@
+# 一手来源白名单：订阅源名称，一行一个，# 开头是注释。
+#
+# 名称必须与订阅源的 title 完全一致（resources/rss.opml 里的 title，或 config.json
+# 的 sources.add 里的 title）。收录标准见 GLOSSARY.md 的"一手来源"：
+#   - 公司或产品的官方账号、博客、频道
+#   - 高管和研究者的个人账号（账号级：他评论别家产品时也会被当一手，接受）
+# 不收录媒体、KOL、聚合站、播客、投资机构。拿不准的先放在文末"待确认"，默认不生效；
+# 没列出的订阅源（包括用户反馈新增的）一律按二手处理，后果只是少放一条链接。
+# 匹配的是 XML 解码后的名称并忽略首尾空白：rss.opml 里 emoji 以 &#x…; 实体存储，这里直接写成字符，
+# 「The Keyword (blog.google)」在 rss.opml 里带尾部空格，这里不带，都是同一个名称。
+
+# 厂商与产品的官方博客、频道（RSS / 公众号 / YouTube）
+AI at Meta Blog
+AWS Architecture Blog
+AWS Machine Learning Blog
+Anthropic News
+Cursor Blog
+Databricks
+DeepSeek
+Dify
+Docker
+Elastic Blog
+ElevenLabs Blog
+Engineering at Meta
+Google Cloud Blog
+Google DeepMind Blog
+Google Developers Blog
+Hugging Face
+Hugging Face Blog
+Jina AI
+LangChain Blog
+Microsoft Azure Blog
+Microsoft Research Blog
+Microsoft for Developers
+MiniMax 稀宇科技
+MongoDB Blog
+Next.js Blog
+Node.js Blog
+Qdrant
+Spring Blog
+Stack Overflow Blog
+The Cloudflare Blog
+The GitHub Blog
+The IntelliJ IDEA Blog
+The JetBrains Blog
+The Keyword (blog.google)
+Vercel News
+Visual Studio Blog
+deeplearning.ai
+数据可视化 AntV
+字节跳动Seed
+字节跳动技术团队
+小米技术
+小红书技术REDtech
+哔哩哔哩技术
+大淘宝技术
+得物技术
+快手技术
+京东技术
+美团技术团队
+腾讯云开发者
+腾讯技术工程
+腾讯混元
+百度AI
+百度Geek说
+阿里云开发者
+阿里技术
+魔搭ModelScope社区
+通义大模型
+阶跃星辰
+智谱
+月之暗面 Kimi
+vivo互联网技术
+有赞coder
+Qunar技术沙龙
+Anthropic
+OpenAI
+Google
+Google DeepMind
+GitHub
+LangChain
+Stripe
+
+# 官方 X 账号
+a16z(@a16z)
+AI at Meta(@AIatMeta)
+AI SDK(@aisdk)
+Anthropic(@AnthropicAI)
+Browser Use(@browser_use)
+ChatGPT(@ChatGPTapp)
+Claude(@claudeai)
+Cognition(@cognition_labs)
+Cursor(@cursor_ai)
+DeepLearning.AI(@DeepLearningAI)
+DeepSeek(@deepseek_ai)
+Dify(@dify_ai)
+ElevenLabs(@elevenlabsio)
+Figma(@figma)
+Firecrawl(@firecrawl_dev)
+Fireworks AI(@FireworksAI_HQ)
+Genspark(@genspark_ai)
+GitHub(@github)
+Google AI Developers(@googleaidevs)
+Google AI(@GoogleAI)
+Google Antigravity(@antigravity)
+Google DeepMind(@GoogleDeepMind)
+Google Gemini App(@GeminiApp)
+Groq Inc(@GroqInc)
+Hailuo AI (MiniMax)(@Hailuo_AI)
+HeyGen(@HeyGen_Official)
+Hugging Face(@huggingface)
+Hunyuan(@TXhunyuan)
+Jina AI(@JinaAI_)
+Kling AI(@Kling_ai)
+LangChain(@LangChainAI)
+LlamaIndex 🦙(@llama_index)
+Lovable(@lovable_dev)
+LovartAI(@lovart_ai)
+ManusAI(@ManusAI_HQ)
+Microsoft Research(@MSFTResearch)
+Midjourney(@midjourney)
+Milvus(@milvusio)
+Mistral AI(@MistralAI)
+NVIDIA AI(@NVIDIAAI)
+Nano Banana Pro(@NanoBanana)
+NotebookLM(@NotebookLM)
+Notion(@NotionHQ)
+OpenAI Developers(@OpenAIDevs)
+OpenAI(@OpenAI)
+OpenRouter(@OpenRouterAI)
+Perplexity(@perplexity_ai)
+Poe(@poe_platform)
+Qdrant(@qdrant_engine)
+Qwen(@Alibaba_Qwen)
+Recraft(@recraftai)
+Replicate(@replicate)
+Replit ⠕(@Replit)
+Runway(@runwayml)
+Skywork(@Skywork_ai)
+Stanford AI Lab(@StanfordAILab)
+Weaviate • vector database(@weaviate_io)
+Windsurf(@windsurf_ai)
+bolt.new(@boltdotnew)
+mem0(@mem0ai)
+ollama(@ollama)
+v0(@v0)
+xAI(@xai)
+lmarena.ai(@lmarena_ai)
+
+# 高管与研究者的个人 X 账号
+Ado(@adocomplete)
+Alex Albert(@alexalbert__)
+Aman Sanger(@amanrsanger)
+Amjad Masad(@amasad)
+Andrej Karpathy(@karpathy)
+Andrew Ng(@AndrewYNg)
+Anton Osika – eu/acc(@antonosika)
+Aravind Srinivas(@AravSrinivas)
+Binyuan Hui(@huybery)
+Boris Cherny(@bcherny)
+cat(@_catwu)
+clem 🤗(@ClementDelangue)
+Demis Hassabis(@demishassabis)
+eric zakariasson(@ericzakariasson)
+Fei-Fei Li(@drfeifei)
+Greg Brockman(@gdb)
+Guillermo Rauch(@rauchg)
+Harrison Chase(@hwchase17)
+Ian Goodfellow(@goodfellow_ian)
+Jan Leike(@janleike)
+Jeff Dean(@JeffDean)
+Jerry Liu(@jerryjliu0)
+Jim Fan(@DrJimFan)
+Julien Chaumond(@julien_c)
+Junyang Lin(@JustinLin610)
+Kevin Weil 🇺🇸(@kevinweil)
+Lee Robinson(@leerob)
+Lilian Weng(@lilianweng)
+Logan Kilpatrick(@OfficialLoganK)
+Michael Truell(@mntruell)
+Mike Krieger(@mikeyk)
+Mustafa Suleyman(@mustafasuleyman)
+Philipp Schmid(@_philschmid)
+Sam Altman(@sama)
+Satya Nadella(@satyanadella)
+Scott Wu(@ScottWu46)
+Sualeh Asif(@sualehasif996)
+Sundar Pichai(@sundarpichai)
+Thomas Wolf(@Thom_Wolf)
+Varun Mohan(@_mohansolo)
+Yann LeCun(@ylecun)
+Ryo Lu(@ryolu_)
+Taranjeet(@taranjeetio)
+Andrej Karpathy
+leerob
+
+# config.json 的 sources.add 里的官方源
+OpenAI News
+Chrome for Developers
+Cloudflare Developers
+
+# 待确认（默认不生效，确认后去掉行首的 # 即收录）
+# Y Combinator
+# Sequoia Capital
+# Martin Fowler
+# Spring I/O
+# AI Engineer
+# 阿里研究院
+# 腾讯研究院
+# Elevate
+# Adam D'Angelo(@adamdangelo)
+# Addy Osmani(@addyosmani)
+# Akshay Kothari(@akothari)
+# Marc Andreessen 🇺🇸(@pmarca)
+# Y Combinator(@ycombinator)
+# Martin Fowler(@martinfowler)
+# Grant Lee(@thisisgrantlee)
+# elvis(@omarsar0)
+# Frank Wang 玉伯(@lifesinger)
+# Suhail(@Suhail)

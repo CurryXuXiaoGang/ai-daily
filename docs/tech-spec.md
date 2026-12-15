@@ -115,6 +115,7 @@ src/                       运行时代码
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
+├── first_party.py         一手来源白名单:加载名单、给汇总用的条目打 `first_party` 标记
 ├── feedback/              Discord 回复反馈(应用只调 Lambda 建 issue;偏好存于 preferences/,fetch/push 只读)
 │   ├── classifier.py      LLM 判断消息是请求还是闲聊,生成 issue 标题与摘要
 │   ├── intake.py          构造 payload 与回复上下文(只含可信的源与链接),同步调用 Lambda
@@ -148,6 +149,7 @@ systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装�
 config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;唯一可热改的运行配置
 prompts/                   LLM 提示词(`*.md`),每个环节一个文件;路径由 config.json 的 `llm.prompts` 指定,键名见 `config.json.example`
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
+resources/first_party_sources.txt  一手来源白名单(订阅源名称,一行一个,`#` 注释),见下文"一手来源白名单"
 preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
 deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudFormation 模板(目标仓库由参数 IssueRepo 指定,当前是本仓库)
 deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue 的 watcher Lambda、SAM 模板与部署说明(手动部署)
@@ -164,6 +166,36 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 - 仅 RSS 失败会让 push_job 整体退出非 0;其余板块失败 → 板块整段省略 + 告警
 
 新增持久化文件:`news-data/trending-history.json`(GH 已查阅 repo 索引,按 `filter.keep_days` 过期)
+
+### 汇总推送的正文顶部要点
+
+早报、晚报发到推送平台的正文，标题下面先出一块「今日要点」（`src/main.py::with_highlights`）：`**今日要点**` 加至多 3 行 `- <highlight>`，再接各板块。不展示 `lead`。
+
+- 来源：早报取洞察段元数据里的 `highlights`，洞察失败时沿用现有兜底（RSS 提示词元数据的 `highlights`）；晚报取 RSS 提示词元数据的 `highlights`。`highlights` 为空（或全是空白）时不出这一块。
+- 只加在发出去的正文里，保存的 push 文件正文不含这一块——文件头 frontmatter 里已经有 `highlights`，正文里再存一份是重复。
+- 即时推送（快讯）不加。
+
+### RSS 板块的版式
+
+`prompts/digest.md` 规定事件的排序与版式，早报与晚报共用同一份提示词：
+
+- **排序**：事件按三档依次排列——① 改变开发者这周能做什么的（模型、API、工具的发布，价格、额度、可用范围的变化）；② 可迁移的研究与工程方法（论文、基准、架构、工程实践）；③ 公司、行业、政策、财务。同一档内按评分（`score`）与 `first_party` 条目的数量排。`[持续跟踪]` 的事件按所属档位排，不因为是延续而靠前或靠后。排序由模型判断，不是代码实现，同一天重跑顺序可能不同。
+- **前 3 个事件详写**：`### 序号.标题` 加恰好 3 个要点——发生了什么 / 关键数字与限制 / 对开发者意味着什么，最后一行是 🔗 参考链接。不再单列"行业意义"。`[持续跟踪]` 事件同样是这 3 个要点，前情写在"发生了什么"里。
+- **其余事件一行**：放在 `**其他值得看**` 下，`- **标题**：一句话。🔗 [链接文字](链接)`，每条 1 个链接。
+- **总数 4–10 个**；不足 4 个时全部详写、没有"其他值得看"。
+- **事件计数**：push 文件头的 `sourceCount` / `totalEntries` 用 `src/sections/rss/section.py::count_events`，等于详写的 `### ` 事件加上"其他值得看"下一行一个的事件（原来数 `###` 的个数，一行事件不是标题会漏数）。去重用的近期推送上下文取整个 RSS 段，一行事件也在里面，不受影响。
+
+**已知的限制**：版式靠提示词，模型偶尔仍会多放链接、多写详写事件；回放脚本会检查并报告，线上没有生成后的校验。输入很大（12-13 约 20 万 token）时，带隐藏推理的模型会把 `llm.max_tokens` 用在推理上，正文被截断且不报错（`finish_reason` 是 `length`，`call_llm` 不检查）；这次的版式要求（分档、数个数）让本机模型的推理量超过了 16000，放到 32000 后正常。线上模型与 `llm.max_tokens` 不同，使用带推理的模型时要给 `max_tokens` 留足余量。
+
+### 洞察板块的正文
+
+`prompts/insights.md` 的 Part 2（`## 今日洞察`）约束洞察正文，Part 1 的元数据（`title` / `lead` / `highlights` 等）不动，输入仍是三个板块的成稿：
+
+- **恰好 2 段**，合计 250–400 字（标点与英文字符都算），每段 4–5 句、不超过 200 字、每句不超过 40 字；素材不足时写 1 段或一句"今日素材主要为工程性更新"，不硬凑。每段是连续的自然段，不用粗体标签、列表、小标题。
+- **每段以一个判断开头**，这个判断不能是素材里直接写出来的话；用当天至少 2 条不同的素材事实支撑；**每段最多 1 个数字**（模型名、版本号里的数字不算），事件段已有的细节数字不再抄；每段有一句二阶影响（谁受益、谁受限、默认选择怎么变）；**每段最后一句**写"接下来看什么能证实或证伪"，给出可观察的信号，不写"值得持续关注"。
+- 跨天关联不做（洞察只看得到当天三个板块的成稿）。
+
+篇幅与格式靠提示词，没有生成后的代码校验；`tests/replay_digest.py` 回放时检查段数、字数、粗体标签前缀，并列出每段的数字个数与和事件段重复的数字（见"早报回放"）。模型偶尔会超长（同一份提示词连续四轮回放里出现过一次 464 字），也出现过输出乱码、被截断的情况，重跑即可。
 
 ### 回复反馈 (feedback)
 
@@ -227,6 +259,16 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 文本输出（`response_format` 为空的调用）若被整段包进一层 ``` 围栏（Claude 系模型常见），`call_llm` 会通过 `markdown_utils.strip_outer_code_fence` 剥掉，否则 frontmatter 正则（要求以 `---` 开头）失配，标题退回默认值且正文带围栏。内部含其他围栏的正文不会被误剥；JSON 模式不处理（解析器自带围栏容错）。
 
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。
+
+### 一手来源白名单（`sources.first_party_file`）
+
+汇总推送（早报与晚报的 RSS 板块）里每个事件的参考链接只放**一手来源**（定义见 `GLOSSARY.md`），靠一份白名单落实，不靠模型自己判断哪些账号是官方：
+
+- `run_rss_section` 在调用 `compose_digest` 前，给每个待推送条目加布尔字段 `first_party`：条目的 `source`（去掉首尾空白后）在名单里为真，其余为假。`compose_digest` 会把条目整个序列化进提示词，所以字段不用单独传。
+- 名单是 `resources/first_party_sources.txt`，路径可用可选配置 `sources.first_party_file` 覆盖。名称必须与订阅源的 `title` 完全一致（OPML 里的 `title`，或 `sources.add` 里的 `title`）；`#` 开头是注释。粒度是账号级：高管、研究者的个人账号收录，他评论别家产品时也会被当一手，这是接受的取舍。媒体、KOL、聚合站、播客、投资机构不收，拿不准的放在文件末尾"待确认"里默认不生效。
+- 没列进名单的订阅源（包括用户通过反馈新增的）一律按二手处理，后果只是少放一条链接。新增订阅源想当一手，需要手动把它的 `title` 加进名单。
+- 名单文件缺失或读不了：所有条目按二手处理，打印一行 `⚠️`，推送不中断。Docker 镜像整个 `resources/` 目录都会带上，不需要另外处理。
+- 链接规则本身写在 `prompts/digest.md` 里：只放一手来源、同一方的多条推文不重复放、每个事件最多 2 条、找不到一手来源时只放 1 条标"媒体报道"的二手链接、链接只能来自输入条目的 `link` 或正文。没有生成后的代码校验，靠 `tests/replay_digest.py` 回放时检查（见"测试"一节）。
 
 ### feedback
 
@@ -348,6 +390,25 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 
 - `tests/pytest/`：单元/集成测试，`uv run pytest tests/pytest/` 一键跑；PR 上由 `.github/workflows/pytest.yml` 自动运行（目前不是 `main` 保护的必选检查）
 - `tests/*.py`：交互式实操脚本（`fetch_news.py` / `push_news.py` / `run_llm_test.py` 等），针对真实 RSS 与 LLM 做端到端验证，用于调参和手测
+
+### 早报回放（`tests/replay_digest.py`）
+
+用固定的历史输入，以当前提示词和代码重新生成某一天早报的 RSS 板块与洞察板块，不发任何推送；改提示词或版式时用它看改动前后的输出。需要真实 LLM，不进 pytest。
+
+```bash
+.venv/bin/python tests/replay_digest.py --date 2026-12-15              # 重新生成并检查链接
+.venv/bin/python tests/replay_digest.py --date 2026-12-15 --check-only # 只检查历史早报的链接，不调 LLM
+```
+
+- **固定输入**放在 `news-data/replay/`（`news-data/` 在 `.gitignore` 里，不入库）：`fetch-YYYY-MM-DD.json` 与各次 `push-*.md`。目前存的是 2026-12-12 到 12-15 四天，从 S3 拷下来的，S3 的 `news-data/` 只保留 8 天，源文件约在 12-20 过期。
+- **回放方式**：取当天最早的 push 文件作早报，把"不晚于该次推送时间"的条目、"早于它"的 push 文件拷进临时目录，再用 `now=推送时间`、`data_dir=临时目录` 调线上同一个 `run_rss_section` 和 `run_insights_section`。洞察用的 GitHub、Hacker News 两段取自历史早报，不重新生成。偏好规则取仓库当前的 `preferences/`。
+- **输出**默认在系统临时目录的 `ai-daily-replay/<日期>/`（`--out` 可改）：`rss.md`、`insights.md`（新生成）、`rss.published.md`、`insights.published.md`（历史上实际发出的）、`link-report.md`。
+- **链接出处检查**：板块里每个链接必须出现在回放窗口内某个条目的 `link` 里（忽略 `utm_*` 参数与末尾 `/`），或某个条目的 `title` / `summary` / `content` 里；有链接找不到出处时脚本以非零状态退出。2026-12-12 到 12-15 的历史早报四天全部通过。
+- **链接规则检查**：按白名单检查每个事件的参考链接——最多 2 条；有一手来源链接的事件不能再放二手链接；找不到一手来源时至多放 1 条二手链接且链接文字含"媒体报道"。链接是否二手按它在条目里的订阅源判断（名单外订阅源的条目链接、Hacker News 讨论链接算二手），只在条目正文里出现的链接不做判断。违规会列在报告里并使脚本以非零状态退出；历史早报是旧规则下生成的，`--check-only` 下会有违规，属正常。事件按 `### ` 标题切分。
+- **版式检查**：总数 4–10；事件达到 4 个时恰好 3 个详写、每个详写事件恰好 3 个要点、一行事件各只有 1 个链接；不足 4 个时全部详写。不符合会列在报告里并使脚本以非零状态退出。
+- **洞察检查**：洞察正文不超过 2 段、不超过 400 字（不含空白的字符数）、不以粗体标签或列表开头；报告里还列出每段的数字个数，以及与事件段重复的数字，供人判断是不是在复述事件段。不符合会使脚本以非零状态退出。
+- **`--max-tokens`**：覆盖本次回放的 `llm.max_tokens`。带隐藏推理的模型在大输入上可能把额度用完、正文被截断（只出几百字节），这时加 `--max-tokens 32000` 重跑。
+- **比较改动前后**：`*.published.md` 是线上模型当时生成的，新生成用的是本机 `config.json` 里的模型，两者不可直接比较。要比较提示词，用同一份配置在改动前后各跑一遍，`--out` 指到不同目录。
 
 ## 相关文档
 

@@ -134,7 +134,10 @@ def load_recent_notify_content(
 
 
 def load_recent_push_content(
-    context_days: int = 3, data_dir: str = "news-data", section: str = "rss"
+    context_days: int = 3,
+    data_dir: str = "news-data",
+    section: str = "rss",
+    now: Optional[datetime] = None,
 ) -> str:
     """加载最近 context_days 天 push 文件中指定 section 的正文(去除 frontmatter,仅供 LLM 查重)。
 
@@ -147,8 +150,7 @@ def load_recent_push_content(
     if not data_path.exists():
         return ""
 
-    tz = get_timezone()
-    today = datetime.now(tz).date()
+    today = (now or datetime.now(get_timezone())).date()
 
     bodies: List[str] = []
     loaded_files = []

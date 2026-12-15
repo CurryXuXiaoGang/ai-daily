@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from src.sections.rss.section import collect_entries_for_push, run_rss_section
+from src.sections.rss.section import collect_entries_for_push, count_events, run_rss_section
 
 
 @pytest.mark.asyncio
@@ -243,3 +243,31 @@ class TestCollectEntriesForPush:
         )
 
         assert len(to_push) >= 1
+
+
+class TestCountEvents:
+    """事件数 = 详写的 ### 事件 + "其他值得看"下一行一个的事件"""
+
+    DIGEST = (
+        "### 1. A\n* 要点\n🔗 [a](https://a.com)\n\n"
+        "### 2. B\n* 要点\n\n"
+        "### 3. C\n* 要点\n\n"
+        "**其他值得看**\n\n"
+        "- **D**：d。🔗 [d](https://d.com)\n"
+        "- **E**：e。🔗 [e](https://e.com)\n"
+    )
+
+    def test_counts_detailed_and_one_liners(self):
+        assert count_events(self.DIGEST) == 5
+
+    def test_all_detailed_when_no_other_section(self):
+        assert count_events("### 1. A\n* x\n\n### 2. B\n* y\n") == 2
+
+    def test_other_section_heading_is_not_an_event(self):
+        assert count_events("### 1. A\n* x\n\n### 其他值得看\n- **B**：b\n") == 2
+
+    def test_bullets_before_the_other_section_are_not_one_liners(self):
+        assert count_events("### 1. A\n- 要点一\n- 要点二\n- 要点三\n") == 1
+
+    def test_empty(self):
+        assert count_events("") == 0

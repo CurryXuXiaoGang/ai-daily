@@ -3,6 +3,7 @@
 迁移自 src/main.py::run_push_job 中 RSS digest 部分,行为保持一致。
 """
 
+import re
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
@@ -11,6 +12,11 @@ from src.feedback.apply import (
     adjust_scores,
     load_feedback_preferences,
     render_preferences,
+)
+from src.first_party import (
+    get_first_party_file,
+    load_first_party_sources,
+    mark_first_party,
 )
 from src.llm import compose_digest, parse_digest_with_metadata
 from src.storage import (
@@ -23,6 +29,39 @@ from src.storage import (
 )
 
 
+OTHER_HEADING_RE = re.compile(r"(?:#{1,6}\s*)?\*{0,2}其他值得看\*{0,2}")
+ONE_LINER_RE = re.compile(r"[-*]\s")
+
+
+def split_digest_events(rss_md: str) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """切出 RSS 板块里的事件：([(详写事件的标题, 整段原文)], [一行事件的整行])
+
+    详写事件以 `### ` 标题开头；`其他值得看` 之后以 `- ` 开头的行是一行事件。
+    """
+    detailed: List[Tuple[str, List[str]]] = []
+    one_liners: List[str] = []
+    in_other = False
+    for line in rss_md.splitlines():
+        stripped = line.strip()
+        if OTHER_HEADING_RE.fullmatch(stripped):
+            in_other = True
+        elif stripped.startswith("### "):
+            detailed.append((stripped[4:].strip(), [line]))
+            in_other = False
+        elif in_other:
+            if ONE_LINER_RE.match(stripped):
+                one_liners.append(stripped)
+        elif detailed:
+            detailed[-1][1].append(line)
+    return [(title, "\n".join(lines)) for title, lines in detailed], one_liners
+
+
+def count_events(rss_md: str) -> int:
+    """事件总数：详写的事件，加上"其他值得看"下一行一个的事件"""
+    detailed, one_liners = split_digest_events(rss_md)
+    return len(detailed) + len(one_liners)
+
+
 def collect_entries_for_push(
     last_push_time: Optional[datetime],
     context_days: int = 2,
@@ -30,6 +69,7 @@ def collect_entries_for_push(
     data_dir: str = "news-data",
     rules: Optional[List[Dict]] = None,
     hot_threshold: int = 90,
+    now: Optional[datetime] = None,
 ) -> tuple[List[Dict], List[Dict]]:
     """
     收集推送所需的条目，返回 (待推送条目, 上下文条目)
@@ -41,8 +81,7 @@ def collect_entries_for_push(
     4. 晚于 push_time 的 → 待推送条目
     5. 早于 push_time 的 → 上下文条目（用于LLM去重参考）
     """
-    tz = get_timezone()
-    now = datetime.now(tz)
+    now = now or datetime.now(get_timezone())
 
     # 获取 context_days 天的所有条目
     all_entries = []
@@ -92,7 +131,7 @@ def collect_entries_for_push(
 
 
 async def run_rss_section(
-    config: Dict, now: Optional[datetime] = None
+    config: Dict, now: Optional[datetime] = None, data_dir: str = "news-data"
 ) -> Tuple[str, Optional[Dict], Optional[str]]:
     """生成 RSS digest markdown 段(不含 sentinel)。
 
@@ -103,7 +142,7 @@ async def run_rss_section(
         - metadata 字段:title / lead / highlights / profile=default / date
           早报场景下调用方可丢弃 metadata(由 insights 段覆盖)
     """
-    last_push_file = get_last_push_file()
+    last_push_file = get_last_push_file(data_dir)
     last_push_time = extract_push_time(last_push_file) if last_push_file else None
 
     min_score = config["filter"]["min_score"]
@@ -114,8 +153,10 @@ async def run_rss_section(
         last_push_time=last_push_time,
         context_days=context_days,
         min_score=min_score,
+        data_dir=data_dir,
         rules=preferences.score_rules,
         hot_threshold=config["filter"]["hot_threshold"],
+        now=now,
     )
 
     if not to_push:
@@ -123,7 +164,10 @@ async def run_rss_section(
         return "", None, None
 
     push_context_days = config["filter"].get("push_context_days", 5)
-    recent = load_recent_push_content(push_context_days)
+    recent = load_recent_push_content(push_context_days, data_dir=data_dir, now=now)
+    to_push = mark_first_party(
+        to_push, load_first_party_sources(get_first_party_file(config))
+    )
 
     try:
         raw = await compose_digest(
