@@ -13,9 +13,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.sections.rss.section import collect_entries_for_push, run_rss_section
 from src.storage import load_recent_push_content
 from tests.replay_digest import (
+    check_layout,
     check_link_policy,
     check_link_provenance,
     extract_links,
+    format_layout_report,
     format_link_report,
     find_unjudged_links,
     format_policy_report,
@@ -190,6 +192,63 @@ class TestCheckLinkPolicy:
     def test_report_lists_unjudged_links(self):
         report = format_policy_report("新生成", [], [("1. A", "https://w.com/s", ["宝玉(@dotey)"])])
         assert "需人工看一眼" in report and "https://w.com/s" in report and "宝玉(@dotey)" in report
+
+
+def _detailed(n, bullets=3, link="[a](https://a.com)"):
+    body = "\n".join(f"* 要点{i}" for i in range(bullets))
+    return f"### {n}. 事件{n}\n\n{body}\n🔗 {link}\n\n"
+
+
+def _one_liner(n, link="[b](https://b.com)"):
+    return f"- **事件{n}**：一句话。🔗 {link}\n"
+
+
+class TestCheckLayout:
+    def test_three_detailed_plus_one_liners_pass(self):
+        md = _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + _one_liner(4) + _one_liner(5)
+        assert check_layout(md) == []
+        assert "详写 3，一行 2" in format_layout_report("新生成", md, [])
+
+    def test_fewer_than_four_events_must_all_be_detailed(self):
+        assert check_layout(_detailed(1) + _detailed(2)) == []
+        md = _detailed(1) + _detailed(2) + "**其他值得看**\n\n" + _one_liner(3)
+        (v,) = check_layout(md)
+        assert "应全部详写" in v
+
+    def test_all_detailed_when_four_or_more_is_rejected(self):
+        md = "".join(_detailed(i) for i in range(1, 6))
+        (v,) = check_layout(md)
+        assert "应有 3 个详写，实际 5 个" in v
+
+    def test_more_than_ten_events(self):
+        md = _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + "".join(_one_liner(i) for i in range(4, 13))
+        assert any("超过 10 个" in v for v in check_layout(md))
+
+    def test_detailed_event_needs_exactly_three_bullets(self):
+        md = _detailed(1, bullets=4) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + _one_liner(4)
+        (v,) = check_layout(md)
+        assert "应有 3 个要点，实际 4 个" in v
+
+    def test_link_line_with_bullet_marker_is_not_a_bullet(self):
+        md = "### 1. A\n* a\n* b\n* c\n* 🔗 [x](https://x.com)\n"
+        assert check_layout(md) == []
+
+    def test_one_liner_needs_exactly_one_link(self):
+        md = (
+            _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n"
+            + _one_liner(4, link="[a](https://a.com) | [b](https://b.com)")
+        )
+        (v,) = check_layout(md)
+        assert "只有 1 个链接，实际 2 个" in v
+
+    def test_no_events(self):
+        assert check_layout("没有任何事件") == ["没有识别到事件"]
+
+    def test_policy_check_covers_one_liners(self):
+        entries = [{"source": "爱范儿", "link": "https://www.ifanr.com/1"}]
+        md = _detailed(1) + "**其他值得看**\n\n" + _one_liner(2, link="[爱范儿](https://www.ifanr.com/1)")
+        (v,) = check_link_policy(md, entries, set())
+        assert "事件2" in v
 
 
 class TestPickMorningPush:

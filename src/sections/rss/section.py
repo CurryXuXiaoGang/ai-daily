@@ -3,6 +3,7 @@
 迁移自 src/main.py::run_push_job 中 RSS digest 部分,行为保持一致。
 """
 
+import re
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
@@ -26,6 +27,39 @@ from src.storage import (
     parse_time_to_local,
     read_entries,
 )
+
+
+OTHER_HEADING_RE = re.compile(r"(?:#{1,6}\s*)?\*{0,2}其他值得看\*{0,2}")
+ONE_LINER_RE = re.compile(r"[-*]\s")
+
+
+def split_digest_events(rss_md: str) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """切出 RSS 板块里的事件：([(详写事件的标题, 整段原文)], [一行事件的整行])
+
+    详写事件以 `### ` 标题开头；`其他值得看` 之后以 `- ` 开头的行是一行事件。
+    """
+    detailed: List[Tuple[str, List[str]]] = []
+    one_liners: List[str] = []
+    in_other = False
+    for line in rss_md.splitlines():
+        stripped = line.strip()
+        if OTHER_HEADING_RE.fullmatch(stripped):
+            in_other = True
+        elif stripped.startswith("### "):
+            detailed.append((stripped[4:].strip(), [line]))
+            in_other = False
+        elif in_other:
+            if ONE_LINER_RE.match(stripped):
+                one_liners.append(stripped)
+        elif detailed:
+            detailed[-1][1].append(line)
+    return [(title, "\n".join(lines)) for title, lines in detailed], one_liners
+
+
+def count_events(rss_md: str) -> int:
+    """事件总数：详写的事件，加上"其他值得看"下一行一个的事件"""
+    detailed, one_liners = split_digest_events(rss_md)
+    return len(detailed) + len(one_liners)
 
 
 def collect_entries_for_push(

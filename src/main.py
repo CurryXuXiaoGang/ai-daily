@@ -35,7 +35,7 @@ from src.push import send_to_platforms
 from src.sections.github.section import run_github_section
 from src.sections.hackernews.section import run_hackernews_section
 from src.sections.insights.section import run_insights_section
-from src.sections.rss.section import run_rss_section
+from src.sections.rss.section import count_events, run_rss_section
 from src.storage import (
     append_entries,
     assemble_with_sentinels,
@@ -312,7 +312,7 @@ async def _run_default_push(config: Dict):
         metadata=metadata,
     )
     push_file = get_push_file()
-    rss_count = rss_md.count("###")
+    rss_count = count_events(rss_md)
     save_push_file(
         push_file,
         rss_md,
@@ -406,7 +406,7 @@ async def _run_morning_push(config: Dict):
         metadata=metadata,
     )
     push_file = get_push_file()
-    rss_count = rss_md.count("###") if rss_md else 0
+    rss_count = count_events(rss_md) if rss_md else 0
     save_push_file(
         push_file, final, rss_count, rss_count, profile="morning", metadata=metadata
     )

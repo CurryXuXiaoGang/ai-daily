@@ -138,3 +138,25 @@ async def test_morning_push_falls_back_to_digest_highlights_when_insights_fail(
 
     assert sent["content"].startswith("**今日要点**\n- RSS 要点\n\n")
     assert "今日要点" not in saved["content"]
+
+
+@pytest.mark.asyncio
+async def test_push_file_event_count_includes_one_line_events(sample_config):
+    md = (
+        "### 1. A\n* x\n\n### 2. B\n* y\n\n### 3. C\n* z\n\n"
+        "**其他值得看**\n\n- **D**：d。🔗 [d](https://d.com)\n- **E**：e。🔗 [e](https://e.com)\n"
+    )
+    counts = {}
+
+    def fake_save(filepath, content, source_count, total_entries, **kwargs):
+        counts["source_count"] = source_count
+        counts["total_entries"] = total_entries
+
+    with patch(
+        "src.main.run_rss_section", new=AsyncMock(return_value=(md, _meta([]), None))
+    ), patch("src.main.send_to_platforms", new=AsyncMock()), patch(
+        "src.main.save_push_file", side_effect=fake_save
+    ):
+        await _run_default_push(sample_config)
+
+    assert counts == {"source_count": 5, "total_entries": 5}

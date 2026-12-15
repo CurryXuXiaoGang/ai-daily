@@ -39,6 +39,7 @@ from typing import Dict, List, Optional, Set, Tuple
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.first_party import get_first_party_file, load_first_party_sources
+from src.sections.rss.section import split_digest_events
 from src.storage import (
     extract_push_time,
     extract_section,
@@ -119,13 +120,13 @@ SECONDARY_LABEL = "媒体报道"
 
 
 def split_events(md: str) -> List[Tuple[str, str]]:
-    """按 ### 标题切出 [(标题, 整段原文)]"""
-    parts = re.split(r"(?m)^(?=### )", md)
-    return [
-        (part.partition("\n")[0][4:].strip(), part)
-        for part in parts
-        if part.startswith("### ")
-    ]
+    """切出全部事件 [(标题, 原文)]：详写的事件，加上"其他值得看"下的一行事件"""
+    detailed, one_liners = split_digest_events(md)
+    events = list(detailed)
+    for line in one_liners:
+        match = re.match(r"[-*]\s*\*\*(.+?)\*\*", line)
+        events.append((match.group(1) if match else line[2:30], line))
+    return events
 
 
 def check_link_policy(
@@ -166,6 +167,58 @@ def check_link_policy(
                 + ", ".join(secondary)
             )
     return violations
+
+
+BULLET_RE = re.compile(r"^\s*[*-]\s+")
+MAX_EVENTS = 10
+MIN_EVENTS_FOR_ONE_LINERS = 4
+DETAILED_COUNT = 3
+BULLETS_PER_DETAILED = 3
+
+
+def check_layout(md: str) -> List[str]:
+    """检查版式：总数 4-10，前 3 个详写各 3 个要点，其余一行一个且只有 1 个链接；不足 4 个时全部详写"""
+    detailed, one_liners = split_digest_events(md)
+    total = len(detailed) + len(one_liners)
+    problems = []
+    if total == 0:
+        return ["没有识别到事件"]
+    if total > MAX_EVENTS:
+        problems.append(f"事件共 {total} 个，超过 {MAX_EVENTS} 个")
+    if total < MIN_EVENTS_FOR_ONE_LINERS and one_liners:
+        problems.append(
+            f"事件不足 {MIN_EVENTS_FOR_ONE_LINERS} 个（{total} 个）时应全部详写，却有 {len(one_liners)} 个一行事件"
+        )
+    if total >= MIN_EVENTS_FOR_ONE_LINERS and len(detailed) != DETAILED_COUNT:
+        problems.append(
+            f"事件共 {total} 个，应有 {DETAILED_COUNT} 个详写，实际 {len(detailed)} 个"
+        )
+    for title, block in detailed:
+        bullets = [
+            line
+            for line in block.splitlines()[1:]
+            if BULLET_RE.match(line) and "🔗" not in line
+        ]
+        if len(bullets) != BULLETS_PER_DETAILED:
+            problems.append(
+                f"「{title}」应有 {BULLETS_PER_DETAILED} 个要点，实际 {len(bullets)} 个"
+            )
+    for line in one_liners:
+        links = len(extract_links(line))
+        if links != 1:
+            problems.append(f"一行事件应只有 1 个链接，实际 {links} 个：{line[:40]}")
+    return problems
+
+
+def format_layout_report(label: str, md: str, problems: List[str]) -> str:
+    detailed, one_liners = split_digest_events(md)
+    summary = f"事件 {len(detailed) + len(one_liners)} 个，详写 {len(detailed)}，一行 {len(one_liners)}"
+    if not problems:
+        return f"### {label}：版式符合（{summary}）"
+    return "\n".join(
+        [f"### {label}：{len(problems)} 处不符合版式（{summary}）"]
+        + [f"- ❌ {p}" for p in problems]
+    )
 
 
 def find_unjudged_links(
@@ -264,6 +317,12 @@ def parse_args(argv: Optional[List[str]] = None):
         "--out", default=None, help="输出目录（默认：系统临时目录/ai-daily-replay/<date>）"
     )
     parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="覆盖本次回放的 llm.max_tokens；带隐藏推理的模型在大输入上可能把额度用在推理上，正文被截断",
+    )
+    parser.add_argument(
         "--check-only",
         action="store_true",
         help="只检查历史上实际发出的早报的链接出处，不调用 LLM",
@@ -274,17 +333,20 @@ def parse_args(argv: Optional[List[str]] = None):
 def check_section(
     label: str, md: str, entries: List[Dict], first_party: Set[str]
 ) -> Tuple[str, bool]:
-    """出处检查加链接规则检查，返回 (报告文本, 是否有不通过的项)"""
+    """出处、链接规则、版式三项检查，返回 (报告文本, 是否有不通过的项)"""
     provenance = check_link_provenance(md, entries)
     violations = check_link_policy(md, entries, first_party)
     unjudged = find_unjudged_links(md, entries)
+    layout = check_layout(md)
     report = "\n".join(
         [
             format_link_report(label, provenance),
             format_policy_report(label, violations, unjudged),
+            format_layout_report(label, md, layout),
         ]
     )
-    return report, bool(violations) or any(r["found_in"] is None for r in provenance)
+    failed = bool(violations) or bool(layout) or any(r["found_in"] is None for r in provenance)
+    return report, failed
 
 
 async def replay(args) -> int:
@@ -328,7 +390,12 @@ async def replay(args) -> int:
 
         if not args.check_only:
             llm = config["llm"]
-            print(f"🤖 模型: {llm.get('provider')} / {llm.get('model')}")
+            if args.max_tokens:
+                llm["max_tokens"] = args.max_tokens
+            print(
+                f"🤖 模型: {llm.get('provider')} / {llm.get('model')}"
+                f"（max_tokens={llm.get('max_tokens')}）"
+            )
             rss_md, _meta, err = await run_rss_section(
                 config, now=push_time, data_dir=staging
             )
