@@ -115,6 +115,7 @@ src/                       运行时代码
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
+├── first_party.py         一手来源白名单:加载名单、给汇总用的条目打 `first_party` 标记
 ├── feedback/              Discord 回复反馈(应用只调 Lambda 建 issue;偏好存于 preferences/,fetch/push 只读)
 │   ├── classifier.py      LLM 判断消息是请求还是闲聊,生成 issue 标题与摘要
 │   ├── intake.py          构造 payload 与回复上下文(只含可信的源与链接),同步调用 Lambda
@@ -148,6 +149,7 @@ systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装�
 config.json                主配置;运行参数 + 调度 + LLM + 推送渠道;唯一可热改的运行配置
 prompts/                   LLM 提示词(`*.md`),每个环节一个文件;路径由 config.json 的 `llm.prompts` 指定,键名见 `config.json.example`
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
+resources/first_party_sources.txt  一手来源白名单(订阅源名称,一行一个,`#` 注释),见下文"一手来源白名单"
 preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
 deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudFormation 模板(目标仓库由参数 IssueRepo 指定,当前是本仓库)
 deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue 的 watcher Lambda、SAM 模板与部署说明(手动部署)
@@ -227,6 +229,16 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 文本输出（`response_format` 为空的调用）若被整段包进一层 ``` 围栏（Claude 系模型常见），`call_llm` 会通过 `markdown_utils.strip_outer_code_fence` 剥掉，否则 frontmatter 正则（要求以 `---` 开头）失配，标题退回默认值且正文带围栏。内部含其他围栏的正文不会被误剥；JSON 模式不处理（解析器自带围栏容错）。
 
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。
+
+### 一手来源白名单（`sources.first_party_file`）
+
+汇总推送（早报与晚报的 RSS 板块）里每个事件的参考链接只放**一手来源**（定义见 `GLOSSARY.md`），靠一份白名单落实，不靠模型自己判断哪些账号是官方：
+
+- `run_rss_section` 在调用 `compose_digest` 前，给每个待推送条目加布尔字段 `first_party`：条目的 `source`（去掉首尾空白后）在名单里为真，其余为假。`compose_digest` 会把条目整个序列化进提示词，所以字段不用单独传。
+- 名单是 `resources/first_party_sources.txt`，路径可用可选配置 `sources.first_party_file` 覆盖。名称必须与订阅源的 `title` 完全一致（OPML 里的 `title`，或 `sources.add` 里的 `title`）；`#` 开头是注释。粒度是账号级：高管、研究者的个人账号收录，他评论别家产品时也会被当一手，这是接受的取舍。媒体、KOL、聚合站、播客、投资机构不收，拿不准的放在文件末尾"待确认"里默认不生效。
+- 没列进名单的订阅源（包括用户通过反馈新增的）一律按二手处理，后果只是少放一条链接。新增订阅源想当一手，需要手动把它的 `title` 加进名单。
+- 名单文件缺失或读不了：所有条目按二手处理，打印一行 `⚠️`，推送不中断。Docker 镜像整个 `resources/` 目录都会带上，不需要另外处理。
+- 链接规则本身写在 `prompts/digest.md` 里：只放一手来源、同一方的多条推文不重复放、每个事件最多 2 条、找不到一手来源时只放 1 条标"媒体报道"的二手链接、链接只能来自输入条目的 `link` 或正文。没有生成后的代码校验，靠 `tests/replay_digest.py` 回放时检查（见"测试"一节）。
 
 ### feedback
 
@@ -362,6 +374,7 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 - **回放方式**：取当天最早的 push 文件作早报，把"不晚于该次推送时间"的条目、"早于它"的 push 文件拷进临时目录，再用 `now=推送时间`、`data_dir=临时目录` 调线上同一个 `run_rss_section` 和 `run_insights_section`。洞察用的 GitHub、Hacker News 两段取自历史早报，不重新生成。偏好规则取仓库当前的 `preferences/`。
 - **输出**默认在系统临时目录的 `ai-daily-replay/<日期>/`（`--out` 可改）：`rss.md`、`insights.md`（新生成）、`rss.published.md`、`insights.published.md`（历史上实际发出的）、`link-report.md`。
 - **链接出处检查**：板块里每个链接必须出现在回放窗口内某个条目的 `link` 里（忽略 `utm_*` 参数与末尾 `/`），或某个条目的 `title` / `summary` / `content` 里；有链接找不到出处时脚本以非零状态退出。2026-12-12 到 12-15 的历史早报四天全部通过。
+- **链接规则检查**：按白名单检查每个事件的参考链接——最多 2 条；有一手来源链接的事件不能再放二手链接；找不到一手来源时至多放 1 条二手链接且链接文字含"媒体报道"。链接是否二手按它在条目里的订阅源判断（名单外订阅源的条目链接、Hacker News 讨论链接算二手），只在条目正文里出现的链接不做判断。违规会列在报告里并使脚本以非零状态退出；历史早报是旧规则下生成的，`--check-only` 下会有违规，属正常。事件按 `### ` 标题切分。
 - **比较改动前后**：`*.published.md` 是线上模型当时生成的，新生成用的是本机 `config.json` 里的模型，两者不可直接比较。要比较提示词，用同一份配置在改动前后各跑一遍，`--out` 指到不同目录。
 
 ## 相关文档

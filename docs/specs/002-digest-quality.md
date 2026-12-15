@@ -48,7 +48,7 @@
 5. **事件**找不到一手来源时照常写，只放一条最可信的二手链接，并标成"媒体报道"，不因此丢事件。
 6. 链接只能来自当天输入**条目**的 `link`，或**条目**正文里出现过的地址，不得编造或改写。
 
-落实方式是白名单：`resources/first_party_sources.txt`，每行一个**订阅源**名称，与 `rss.opml` 里的 `text`、条目的 `source` 完全一致，`#` 开头是注释。
+落实方式是白名单：`resources/first_party_sources.txt`，每行一个**订阅源**名称，与**订阅源**的 `title`（`rss.opml` 里的 `title`，或 `sources.add` 里的 `title`）、条目的 `source` 完全一致，`#` 开头是注释。
 
 - 收录：公司或产品的官方账号、博客、频道，以及高管和研究者的个人账号。账号级标记，粒度粗：高管评论别家产品时也会被当一手，接受。
 - 不收：媒体、KOL、聚合站。
@@ -128,7 +128,7 @@ PR-B 依赖 PR-A（版式样稿里的链接要按白名单取）；PR-C 与前�
 
 PR-A：
 
-- [ ] `resources/first_party_sources.txt` 存在，每个名称都能在 `rss.opml` 里找到
+- [ ] `resources/first_party_sources.txt` 存在，每个名称都能在订阅源列表里找到（`rss.opml` 的 `title`，或 `config.json.example` 里 `sources.add` 的 `title`）
 - [ ] 送进 `compose_digest` 的**条目**带 `first_party`；名单里的**订阅源**为真，其余为假；名单文件缺失时全部为假且不中断
 - [ ] 四天回放的 RSS 段里，每个**事件**的**参考链接**不超过 2 条
 - [ ] 四天回放里，链接都出现在当天输入的 `link` 或正文里（脚本检查）；没有指向媒体、KOL、聚合站、HN 讨论的链接，唯一的例外是找不到一手来源的**事件**，且该链接标成"媒体报道"

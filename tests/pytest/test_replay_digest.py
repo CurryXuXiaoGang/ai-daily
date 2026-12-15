@@ -13,10 +13,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.sections.rss.section import collect_entries_for_push, run_rss_section
 from src.storage import load_recent_push_content
 from tests.replay_digest import (
+    check_link_policy,
     check_link_provenance,
     extract_links,
     format_link_report,
+    find_unjudged_links,
+    format_policy_report,
     pick_morning_push,
+    split_events,
     stage_replay_inputs,
 )
 
@@ -102,6 +106,90 @@ class TestCheckLinkProvenance:
         assert "无出处 1" in report
         assert "https://made-up.com/p" in report
         assert "https://openai.com/blog/x" not in report
+
+
+class TestCheckLinkPolicy:
+    ENTRIES = [
+        {"source": "OpenAI(@OpenAI)", "link": "https://x.com/OpenAI/status/1"},
+        {"source": "OpenAI Blog", "link": "https://openai.com/blog/x"},
+        {"source": "爱范儿", "link": "https://www.ifanr.com/1"},
+        {"source": "宝玉(@dotey)", "link": "https://x.com/dotey/status/2"},
+        {"source": "宝玉(@dotey)", "link": "https://x.com/dotey/status/3"},
+    ]
+    FIRST_PARTY = {"OpenAI(@OpenAI)", "OpenAI Blog"}
+
+    def check(self, md):
+        return check_link_policy(md, self.ENTRIES, self.FIRST_PARTY)
+
+    def test_split_events_by_heading(self):
+        md = "### 1. A\n🔗 [x](https://a.com)\n\n### 2. B\n* 要点\n"
+        assert [t for t, _ in split_events(md)] == ["1. A", "2. B"]
+
+    def test_first_party_links_within_limit_pass(self):
+        md = "### 1. A\n🔗 [博客](https://openai.com/blog/x) | [推文](https://x.com/OpenAI/status/1)\n"
+        assert self.check(md) == []
+
+    def test_more_than_two_links(self):
+        md = (
+            "### 1. A\n🔗 [a](https://openai.com/blog/x) | [b](https://x.com/OpenAI/status/1)"
+            " | [c](https://github.com/org/repo)\n"
+        )
+        (v,) = self.check(md)
+        assert "3 条链接" in v
+
+    def test_secondary_link_next_to_first_party_is_rejected(self):
+        md = "### 1. A\n🔗 [博客](https://openai.com/blog/x) | [解读](https://x.com/dotey/status/2)\n"
+        (v,) = self.check(md)
+        assert "已有一手来源" in v
+
+    def test_media_report_alone_with_label_passes(self):
+        md = "### 1. A\n🔗 [媒体报道](https://www.ifanr.com/1)\n"
+        assert self.check(md) == []
+
+    def test_secondary_alone_without_label_is_rejected(self):
+        md = "### 1. A\n🔗 [爱范儿报道](https://www.ifanr.com/1)\n"
+        (v,) = self.check(md)
+        assert "媒体报道" in v
+
+    def test_two_secondary_links_are_rejected_even_with_label(self):
+        md = "### 1. A\n🔗 [媒体报道](https://www.ifanr.com/1) | [媒体报道](https://x.com/dotey/status/3)\n"
+        (v,) = self.check(md)
+        assert "只能放 1 条" in v
+
+    def test_hacker_news_discussion_counts_as_secondary(self):
+        md = "### 1. A\n🔗 [博客](https://openai.com/blog/x) | [HN 讨论](https://news.ycombinator.com/item?id=1)\n"
+        (v,) = self.check(md)
+        assert "已有一手来源" in v
+
+    def test_link_only_found_in_content_is_not_judged(self):
+        md = "### 1. A\n🔗 [权重](https://huggingface.co/org/model)\n"
+        assert self.check(md) == []
+
+    def test_report_text(self):
+        assert "全部符合" in format_policy_report("新生成", [])
+        report = format_policy_report("新生成", ["「A」有 3 条链接"])
+        assert "1 处违反" in report and "「A」" in report
+
+    def test_unjudged_links_are_those_only_found_in_content(self):
+        entries = self.ENTRIES + [
+            {
+                "source": "宝玉(@dotey)",
+                "link": "https://x.com/dotey/status/9",
+                "content": "转述 https://www.wsj.com/tech/story 的内容",
+            }
+        ]
+        md = (
+            "### 1. A\n🔗 [博客](https://openai.com/blog/x) | [WSJ 报道](https://www.wsj.com/tech/story)\n"
+            "### 2. B\n🔗 [HN](https://news.ycombinator.com/item?id=1) | [编造](https://made-up.com/p)\n"
+        )
+        assert find_unjudged_links(md, entries) == [
+            ("1. A", "https://www.wsj.com/tech/story", ["宝玉(@dotey)"]),
+            ("2. B", "https://made-up.com/p", []),
+        ]
+
+    def test_report_lists_unjudged_links(self):
+        report = format_policy_report("新生成", [], [("1. A", "https://w.com/s", ["宝玉(@dotey)"])])
+        assert "需人工看一眼" in report and "https://w.com/s" in report and "宝玉(@dotey)" in report
 
 
 class TestPickMorningPush:

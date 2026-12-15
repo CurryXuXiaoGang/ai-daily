@@ -12,6 +12,11 @@ from src.feedback.apply import (
     load_feedback_preferences,
     render_preferences,
 )
+from src.first_party import (
+    get_first_party_file,
+    load_first_party_sources,
+    mark_first_party,
+)
 from src.llm import compose_digest, parse_digest_with_metadata
 from src.storage import (
     extract_push_time,
@@ -126,6 +131,9 @@ async def run_rss_section(
 
     push_context_days = config["filter"].get("push_context_days", 5)
     recent = load_recent_push_content(push_context_days, data_dir=data_dir, now=now)
+    to_push = mark_first_party(
+        to_push, load_first_party_sources(get_first_party_file(config))
+    )
 
     try:
         raw = await compose_digest(

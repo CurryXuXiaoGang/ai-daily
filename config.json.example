@@ -94,6 +94,7 @@
     },
     "sources": {
         "base_opml": "resources/rss.opml",
+        "first_party_file": "resources/first_party_sources.txt",
         "add": [
             {
                 "title": "OpenAI News",
