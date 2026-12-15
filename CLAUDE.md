@@ -33,7 +33,7 @@ AI 驱动的 RSS 新闻聚合与推送系统，支持 400+ 信息源，使用 LL
 
 ### Issue tracker
 
-Issue 放在本仓库的 GitHub Issues（用 `gh` CLI），仓库公开，发出的内容人人可见。完整 spec 例外，按 `AGENTS.md` 写进 `docs/specs/`。见 `docs/agents/issue-tracker.md`。
+Issue 放在本仓库的 GitHub Issues（用 `gh` CLI），仓库公开，发出的内容人人可见。两个例外：完整 spec 按 `AGENTS.md` 写进 `docs/specs/`；`/to-tickets` 拆出的 ticket 写本地 `.scratch/`（不入库），不发 issue。见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 

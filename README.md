@@ -285,6 +285,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `base_opml` | string | 基础 OPML 文件路径，包含 400+ 预设 RSS 源 |
+| `first_party_file` | string | 可选。一手来源白名单路径，默认 `resources/first_party_sources.txt`。每行一个订阅源名称（与订阅源的 `title` 完全一致），`#` 开头是注释；名单内订阅源的条目带 `first_party: true`，汇总推送的参考链接只放一手来源，名单外的（包括用户反馈新增的）按二手处理。文件不存在时全部按二手处理并打印 `⚠️`，不中断推送 |
 | `add` | array | 自定义添加的 RSS 源，结构为 `{title, xmlUrl, category}` |
 | `block` | array | 手动屏蔽的 RSS 源，精确匹配 `xmlUrl` |
 | `block_domains` | array | 域名级别屏蔽，支持通配符（如 `*.substack.com`） |
