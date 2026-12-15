@@ -221,6 +221,54 @@ def format_layout_report(label: str, md: str, problems: List[str]) -> str:
     )
 
 
+NUMBER_RE = re.compile(r"\d[\d,]*\.?\d*%?")
+MAX_INSIGHT_PARAGRAPHS = 2
+MAX_INSIGHT_CHARS = 400
+
+
+def insight_paragraphs(insights_md: str) -> List[str]:
+    """洞察正文的段落（去掉 ## 小标题行），段落之间以空行分隔"""
+    body = "\n".join(
+        line for line in insights_md.splitlines() if not line.lstrip().startswith("#")
+    )
+    return [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+
+
+def check_insights(insights_md: str) -> List[str]:
+    """检查洞察正文：不超过 2 段、不超过 400 字、不加粗体标签前缀"""
+    paragraphs = insight_paragraphs(insights_md)
+    problems = []
+    if not paragraphs:
+        return ["没有识别到洞察正文"]
+    chars = sum(len(re.sub(r"\s", "", p)) for p in paragraphs)
+    if len(paragraphs) > MAX_INSIGHT_PARAGRAPHS:
+        problems.append(f"共 {len(paragraphs)} 段，超过 {MAX_INSIGHT_PARAGRAPHS} 段")
+    if chars > MAX_INSIGHT_CHARS:
+        problems.append(f"正文 {chars} 字，超过 {MAX_INSIGHT_CHARS} 字")
+    for i, para in enumerate(paragraphs, 1):
+        if para.startswith("**") or para.startswith("- "):
+            problems.append(f"第 {i} 段以粗体标签或列表开头：{para[:20]}")
+    return problems
+
+
+def format_insights_report(label: str, insights_md: str, rss_md: str, problems: List[str]) -> str:
+    """报告：段数、字数、每段数字个数，以及与事件段重复的数字（供人判断是否在复述）"""
+    paragraphs = insight_paragraphs(insights_md)
+    chars = sum(len(re.sub(r"\s", "", p)) for p in paragraphs)
+    rss_numbers = set(NUMBER_RE.findall(rss_md))
+    head = f"### {label}：{len(paragraphs)} 段，{chars} 字"
+    lines = [head if not problems else f"{head}，{len(problems)} 处不符合"]
+    lines += [f"- ❌ {p}" for p in problems]
+    for i, para in enumerate(paragraphs, 1):
+        numbers = NUMBER_RE.findall(para)
+        repeated = sorted({n for n in numbers if n in rss_numbers and len(n) > 1})
+        lines.append(
+            f"- 第 {i} 段：{len(numbers)} 个数字，与事件段重复 {len(repeated)} 个"
+            + (f"（{'、'.join(repeated)}）" if repeated else "")
+        )
+    return "\n".join(lines)
+
+
 def find_unjudged_links(
     md: str, entries: List[Dict]
 ) -> List[Tuple[str, str, List[str]]]:
@@ -385,8 +433,18 @@ async def replay(args) -> int:
         old_report, old_failed = check_section(
             "历史早报 RSS 板块", old_sections["rss"], entries, first_party
         )
-        reports = [old_report]
+        published_reports = [old_report]
+        new_reports: List[str] = []
         failed = old_failed
+        if old_sections["insights"]:
+            published_reports.append(
+                format_insights_report(
+                    "历史早报洞察板块",
+                    old_sections["insights"],
+                    old_sections["rss"],
+                    check_insights(old_sections["insights"]),
+                )
+            )
 
         if not args.check_only:
             llm = config["llm"]
@@ -403,6 +461,7 @@ async def replay(args) -> int:
                 print(f"❌ RSS 板块生成失败: {err or '没有新内容'}")
                 return 1
             (out_dir / "rss.md").write_text(rss_md + "\n", encoding="utf-8")
+            failed = False
 
             insights_config = copy.deepcopy(config)
             insights_config.setdefault("sections", {}).setdefault("insights", {})[
@@ -421,13 +480,21 @@ async def replay(args) -> int:
                 (out_dir / "insights.md").write_text(
                     insights_md + "\n", encoding="utf-8"
                 )
+                insight_problems = check_insights(insights_md)
+                new_insights_report = format_insights_report(
+                    "新生成洞察板块", insights_md, rss_md, insight_problems
+                )
+                failed = bool(insight_problems)
 
-            new_report, failed = check_section(
+            new_report, rss_failed = check_section(
                 "新生成 RSS 板块", rss_md, entries, first_party
             )
-            reports.insert(0, new_report)
+            new_reports.append(new_report)
+            if not ierr:
+                new_reports.append(new_insights_report)
+            failed = failed or rss_failed
 
-    report = "\n\n".join(reports)
+    report = "\n\n".join(new_reports + published_reports)
     (out_dir / "link-report.md").write_text(report + "\n", encoding="utf-8")
     print(f"\n{report}\n\n💾 输出目录: {out_dir}")
     return 1 if failed else 0

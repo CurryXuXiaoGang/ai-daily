@@ -13,13 +13,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.sections.rss.section import collect_entries_for_push, run_rss_section
 from src.storage import load_recent_push_content
 from tests.replay_digest import (
+    check_insights,
     check_layout,
     check_link_policy,
     check_link_provenance,
     extract_links,
+    format_insights_report,
     format_layout_report,
     format_link_report,
     find_unjudged_links,
+    insight_paragraphs,
     format_policy_report,
     pick_morning_push,
     split_events,
@@ -249,6 +252,43 @@ class TestCheckLayout:
         md = _detailed(1) + "**其他值得看**\n\n" + _one_liner(2, link="[爱范儿](https://www.ifanr.com/1)")
         (v,) = check_link_policy(md, entries, set())
         assert "事件2" in v
+
+
+class TestCheckInsights:
+    TWO = "## 今日洞察\n\n第一段，判断开头。接下来看什么。\n\n第二段，另一个判断。接下来看什么。\n"
+
+    def test_heading_is_not_a_paragraph(self):
+        assert len(insight_paragraphs(self.TWO)) == 2
+
+    def test_two_short_paragraphs_pass(self):
+        assert check_insights(self.TWO) == []
+
+    def test_more_than_two_paragraphs(self):
+        md = self.TWO + "\n第三段。\n"
+        (v,) = check_insights(md)
+        assert "共 3 段" in v
+
+    def test_more_than_400_chars(self):
+        md = "## 今日洞察\n\n" + "字" * 401 + "\n"
+        (v,) = check_insights(md)
+        assert "401 字" in v
+
+    def test_whitespace_is_not_counted(self):
+        md = "## 今日洞察\n\n" + "字 " * 400 + "\n"
+        assert check_insights(md) == []
+
+    def test_bold_label_or_list_prefix_is_rejected(self):
+        problems = check_insights("## 今日洞察\n\n**成本信号**：正文\n\n- 列表项\n")
+        assert len(problems) == 2
+
+    def test_empty_body(self):
+        assert check_insights("## 今日洞察\n") == ["没有识别到洞察正文"]
+
+    def test_report_lists_numbers_repeated_from_events(self):
+        insights = "## 今日洞察\n\n额度涨到 4000 万，其中 2.5 倍来自新档。\n"
+        rss = "### 1. A\n* 额度 4000 万\n"
+        report = format_insights_report("新生成洞察板块", insights, rss, [])
+        assert "1 段" in report and "与事件段重复 1 个" in report and "4000" in report
 
 
 class TestPickMorningPush:
