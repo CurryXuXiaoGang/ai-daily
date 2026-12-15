@@ -6,7 +6,7 @@ import os
 import sys
 import traceback
 from datetime import date, datetime, timedelta, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # 加载 .env 文件
 from dotenv import load_dotenv
@@ -267,6 +267,18 @@ async def run_push_job(config: Dict):
         await _run_default_push(config)
 
 
+def with_highlights(content: str, metadata: Optional[Dict]) -> str:
+    """汇总推送发出去的正文顶部加今日要点（至多 3 行）；没有要点时原样返回。
+
+    只用于发送：保存的 push 文件头已经有 highlights，正文里不重复。
+    """
+    items = [h.strip() for h in (metadata or {}).get("highlights", []) if h.strip()]
+    if not items:
+        return content
+    lines = "\n".join(f"- {h}" for h in items[:3])
+    return f"**今日要点**\n{lines}\n\n{content}"
+
+
 async def _run_default_push(config: Dict):
     """晚报或非早报时段:沿用原有纯 RSS digest 流程,委托给 run_rss_section"""
     now = now_local(config)
@@ -294,7 +306,7 @@ async def _run_default_push(config: Dict):
     metadata.setdefault("pushTime", now.isoformat())
 
     await send_to_platforms(
-        rss_md,
+        with_highlights(rss_md, metadata),
         config["push"],
         title="📰 AI Daily 每日精选 | " + metadata["title"],
         metadata=metadata,
@@ -388,7 +400,7 @@ async def _run_morning_push(config: Dict):
         return
 
     await send_to_platforms(
-        final,
+        with_highlights(final, metadata),
         config["push"],
         title="📰 AI Daily 每日精选 | " + metadata["title"],
         metadata=metadata,
