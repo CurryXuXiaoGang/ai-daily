@@ -30,6 +30,7 @@ def collect_entries_for_push(
     data_dir: str = "news-data",
     rules: Optional[List[Dict]] = None,
     hot_threshold: int = 90,
+    now: Optional[datetime] = None,
 ) -> tuple[List[Dict], List[Dict]]:
     """
     收集推送所需的条目，返回 (待推送条目, 上下文条目)
@@ -41,8 +42,7 @@ def collect_entries_for_push(
     4. 晚于 push_time 的 → 待推送条目
     5. 早于 push_time 的 → 上下文条目（用于LLM去重参考）
     """
-    tz = get_timezone()
-    now = datetime.now(tz)
+    now = now or datetime.now(get_timezone())
 
     # 获取 context_days 天的所有条目
     all_entries = []
@@ -92,7 +92,7 @@ def collect_entries_for_push(
 
 
 async def run_rss_section(
-    config: Dict, now: Optional[datetime] = None
+    config: Dict, now: Optional[datetime] = None, data_dir: str = "news-data"
 ) -> Tuple[str, Optional[Dict], Optional[str]]:
     """生成 RSS digest markdown 段(不含 sentinel)。
 
@@ -103,7 +103,7 @@ async def run_rss_section(
         - metadata 字段:title / lead / highlights / profile=default / date
           早报场景下调用方可丢弃 metadata(由 insights 段覆盖)
     """
-    last_push_file = get_last_push_file()
+    last_push_file = get_last_push_file(data_dir)
     last_push_time = extract_push_time(last_push_file) if last_push_file else None
 
     min_score = config["filter"]["min_score"]
@@ -114,8 +114,10 @@ async def run_rss_section(
         last_push_time=last_push_time,
         context_days=context_days,
         min_score=min_score,
+        data_dir=data_dir,
         rules=preferences.score_rules,
         hot_threshold=config["filter"]["hot_threshold"],
+        now=now,
     )
 
     if not to_push:
@@ -123,7 +125,7 @@ async def run_rss_section(
         return "", None, None
 
     push_context_days = config["filter"].get("push_context_days", 5)
-    recent = load_recent_push_content(push_context_days)
+    recent = load_recent_push_content(push_context_days, data_dir=data_dir, now=now)
 
     try:
         raw = await compose_digest(

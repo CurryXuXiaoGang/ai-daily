@@ -349,6 +349,21 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 - `tests/pytest/`：单元/集成测试，`uv run pytest tests/pytest/` 一键跑；PR 上由 `.github/workflows/pytest.yml` 自动运行（目前不是 `main` 保护的必选检查）
 - `tests/*.py`：交互式实操脚本（`fetch_news.py` / `push_news.py` / `run_llm_test.py` 等），针对真实 RSS 与 LLM 做端到端验证，用于调参和手测
 
+### 早报回放（`tests/replay_digest.py`）
+
+用固定的历史输入，以当前提示词和代码重新生成某一天早报的 RSS 板块与洞察板块，不发任何推送；改提示词或版式时用它看改动前后的输出。需要真实 LLM，不进 pytest。
+
+```bash
+.venv/bin/python tests/replay_digest.py --date 2026-12-15              # 重新生成并检查链接
+.venv/bin/python tests/replay_digest.py --date 2026-12-15 --check-only # 只检查历史早报的链接，不调 LLM
+```
+
+- **固定输入**放在 `news-data/replay/`（`news-data/` 在 `.gitignore` 里，不入库）：`fetch-YYYY-MM-DD.json` 与各次 `push-*.md`。目前存的是 2026-12-12 到 12-15 四天，从 S3 拷下来的，S3 的 `news-data/` 只保留 8 天，源文件约在 12-20 过期。
+- **回放方式**：取当天最早的 push 文件作早报，把"不晚于该次推送时间"的条目、"早于它"的 push 文件拷进临时目录，再用 `now=推送时间`、`data_dir=临时目录` 调线上同一个 `run_rss_section` 和 `run_insights_section`。洞察用的 GitHub、Hacker News 两段取自历史早报，不重新生成。偏好规则取仓库当前的 `preferences/`。
+- **输出**默认在系统临时目录的 `ai-daily-replay/<日期>/`（`--out` 可改）：`rss.md`、`insights.md`（新生成）、`rss.published.md`、`insights.published.md`（历史上实际发出的）、`link-report.md`。
+- **链接出处检查**：板块里每个链接必须出现在回放窗口内某个条目的 `link` 里（忽略 `utm_*` 参数与末尾 `/`），或某个条目的 `title` / `summary` / `content` 里；有链接找不到出处时脚本以非零状态退出。2026-12-12 到 12-15 的历史早报四天全部通过。
+- **比较改动前后**：`*.published.md` 是线上模型当时生成的，新生成用的是本机 `config.json` 里的模型，两者不可直接比较。要比较提示词，用同一份配置在改动前后各跑一遍，`--out` 指到不同目录。
+
 ## 相关文档
 
 - 用户文档与配置详解：`README.md`

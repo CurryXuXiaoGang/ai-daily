@@ -81,6 +81,12 @@
   - 信息源覆盖度（TechCrunch、glasswing、GitHub blog）不在这一轮，仍在 TODO
   - 回放用的固定输入（12-12 到 12-15 的抓取数据和早、晚报）放在 `news-data/replay/`，该目录在 `.gitignore` 里；云端 S3 的 `news-data/` 只留 8 天，源文件约 12-20 过期
 
+- ✅ 早报质量 ticket 01 回放脚本（分支 `feat/digest-quality`）：新增 `tests/replay_digest.py`，用法与输出见 `docs/tech-spec.md` 的"早报回放"一节
+  - 为了让回放走线上同一条路径，`collect_entries_for_push`、`load_recent_push_content` 新增可选参数 `now`，`run_rss_section` 新增可选参数 `data_dir`（`now` 早就有，现在会传下去）；生产调用不传，行为不变，`now` 取自 `now_local(config)` 与原来的 `datetime.now(tz)` 只差几微秒
+  - 链接出处检查：链接必须出现在回放窗口内某个条目的 `link`（忽略 `utm_*` 与末尾 `/`）或正文里。12-12 到 12-15 四期历史早报全部有出处，首次跑 12-15 时有 2 个链接被判无出处，是早报把条目链接上的 `utm_*` 参数去掉了，不是编造，所以检查里忽略 `utm_*`；这也印证了 spec 里"链接不是编造的，问题在取舍规则"
+  - 发现的坑：本机 `config.json` 用的模型与线上早报的模型不是同一个，新生成的 RSS 板块只有 3 个事件、线上实发有 10 个，大半是模型差异，不能拿来评提示词；要比较改动前后，用同一份配置在改动前后各跑一遍（脚本的输出文件因此叫 `*.published.md` 而不是 `*.old.md`）
+  - 验证：pytest 949 个全过（新增 15 个）；真实 LLM 对 12-15 跑通，产出 RSS 与洞察两份 markdown，新生成的 13 个链接全部有出处
+
 - ✅ 脱敏加固（`deploy/log-watch/handler.py` 的 `redact`）：对整张脱敏表补"前后粘字符"的自动变体后，发现 `Bearer`、`sk-`、ARN、私网 IP 与此前修过的 AWS 密钥有同类漏洞（凭证紧挨字母或下划线时整串漏过），一并修了：去掉凭证本体上的 `\b`，`sk-` 本体至少 20 位，私网 IP 的边界改为只看数字。测试表改成"模板 + 凭证本体"，每个用例自动再跑 4 个粘字符变体；ARN 的断言改成只看账号 ID 规则碰不到的尾巴，否则 ARN 规则坏了也测不出来
   - 验证：对 `/ecs/ai-daily` 全部 2417 条真实日志，新旧 `redact()` 的输出零差异；11 条脱敏规则逐条禁用，每条都至少让一个测试变红。真实日志里触发这些漏洞所需的"紧挨字符"形态出现 0 次，所以这是加固，不是事故
   - 已于合并后重新部署 `log-watch`：变更集只改了函数代码（订阅过滤器那一项只是因为引用了被修改的函数而被标成可能变，没有重建）；线上 handler 与 `origin/main` 逐字节一致，`Project` 仍是 `ai-daily`，订阅过滤器与 2 次重试不变；用不带副作用的 `CONTROL_MESSAGE` 事件冒烟，返回 `null`、没有建 issue
