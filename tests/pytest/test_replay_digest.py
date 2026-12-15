@@ -10,7 +10,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from src.sections.rss.section import collect_entries_for_push, run_rss_section
+from src.sections.rss.section import (
+    collect_entries_for_push,
+    run_rss_section,
+    split_digest_events,
+)
 from src.storage import load_recent_push_content
 from tests.replay_digest import (
     check_insights,
@@ -197,6 +201,10 @@ class TestCheckLinkPolicy:
         assert "需人工看一眼" in report and "https://w.com/s" in report and "宝玉(@dotey)" in report
 
 
+def layout(md):
+    return check_layout(*split_digest_events(md))
+
+
 def _detailed(n, bullets=3, link="[a](https://a.com)"):
     body = "\n".join(f"* 要点{i}" for i in range(bullets))
     return f"### {n}. 事件{n}\n\n{body}\n🔗 {link}\n\n"
@@ -209,43 +217,43 @@ def _one_liner(n, link="[b](https://b.com)"):
 class TestCheckLayout:
     def test_three_detailed_plus_one_liners_pass(self):
         md = _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + _one_liner(4) + _one_liner(5)
-        assert check_layout(md) == []
-        assert "详写 3，一行 2" in format_layout_report("新生成", md, [])
+        assert layout(md) == []
+        assert "详写 3，一行 2" in format_layout_report("新生成", *split_digest_events(md), [])
 
     def test_fewer_than_four_events_must_all_be_detailed(self):
-        assert check_layout(_detailed(1) + _detailed(2)) == []
+        assert layout(_detailed(1) + _detailed(2)) == []
         md = _detailed(1) + _detailed(2) + "**其他值得看**\n\n" + _one_liner(3)
-        (v,) = check_layout(md)
+        (v,) = layout(md)
         assert "应全部详写" in v
 
     def test_all_detailed_when_four_or_more_is_rejected(self):
         md = "".join(_detailed(i) for i in range(1, 6))
-        (v,) = check_layout(md)
+        (v,) = layout(md)
         assert "应有 3 个详写，实际 5 个" in v
 
     def test_more_than_ten_events(self):
         md = _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + "".join(_one_liner(i) for i in range(4, 13))
-        assert any("超过 10 个" in v for v in check_layout(md))
+        assert any("超过 10 个" in v for v in layout(md))
 
     def test_detailed_event_needs_exactly_three_bullets(self):
         md = _detailed(1, bullets=4) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n" + _one_liner(4)
-        (v,) = check_layout(md)
+        (v,) = layout(md)
         assert "应有 3 个要点，实际 4 个" in v
 
     def test_link_line_with_bullet_marker_is_not_a_bullet(self):
         md = "### 1. A\n* a\n* b\n* c\n* 🔗 [x](https://x.com)\n"
-        assert check_layout(md) == []
+        assert layout(md) == []
 
     def test_one_liner_needs_exactly_one_link(self):
         md = (
             _detailed(1) + _detailed(2) + _detailed(3) + "**其他值得看**\n\n"
             + _one_liner(4, link="[a](https://a.com) | [b](https://b.com)")
         )
-        (v,) = check_layout(md)
+        (v,) = layout(md)
         assert "只有 1 个链接，实际 2 个" in v
 
     def test_no_events(self):
-        assert check_layout("没有任何事件") == ["没有识别到事件"]
+        assert layout("没有任何事件") == ["没有识别到事件"]
 
     def test_policy_check_covers_one_liners(self):
         entries = [{"source": "爱范儿", "link": "https://www.ifanr.com/1"}]

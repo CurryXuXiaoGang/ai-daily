@@ -176,9 +176,10 @@ DETAILED_COUNT = 3
 BULLETS_PER_DETAILED = 3
 
 
-def check_layout(md: str) -> List[str]:
+def check_layout(
+    detailed: List[Tuple[str, str]], one_liners: List[str]
+) -> List[str]:
     """检查版式：总数 4-10，前 3 个详写各 3 个要点，其余一行一个且只有 1 个链接；不足 4 个时全部详写"""
-    detailed, one_liners = split_digest_events(md)
     total = len(detailed) + len(one_liners)
     problems = []
     if total == 0:
@@ -210,8 +211,12 @@ def check_layout(md: str) -> List[str]:
     return problems
 
 
-def format_layout_report(label: str, md: str, problems: List[str]) -> str:
-    detailed, one_liners = split_digest_events(md)
+def format_layout_report(
+    label: str,
+    detailed: List[Tuple[str, str]],
+    one_liners: List[str],
+    problems: List[str],
+) -> str:
     summary = f"事件 {len(detailed) + len(one_liners)} 个，详写 {len(detailed)}，一行 {len(one_liners)}"
     if not problems:
         return f"### {label}：版式符合（{summary}）"
@@ -385,12 +390,13 @@ def check_section(
     provenance = check_link_provenance(md, entries)
     violations = check_link_policy(md, entries, first_party)
     unjudged = find_unjudged_links(md, entries)
-    layout = check_layout(md)
+    detailed, one_liners = split_digest_events(md)
+    layout = check_layout(detailed, one_liners)
     report = "\n".join(
         [
             format_link_report(label, provenance),
             format_policy_report(label, violations, unjudged),
-            format_layout_report(label, md, layout),
+            format_layout_report(label, detailed, one_liners, layout),
         ]
     )
     failed = bool(violations) or bool(layout) or any(r["found_in"] is None for r in provenance)
