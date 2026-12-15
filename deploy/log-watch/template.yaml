@@ -1,0 +1,66 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: ai-daily-log-watch — 监控 /ecs/ai-daily 里的任务失败日志，整理上下文后调用 issue-intake 建故障 issue
+
+Parameters:
+  IntakeFunctionName:
+    Type: String
+    Default: ai-daily-create-github-issue
+    Description: issue-intake Lambda 的函数名
+  LogGroupName:
+    Type: String
+    Default: /ecs/ai-daily
+    Description: 要监控的日志组，必须已存在（由 ai-daily-app 栈创建）
+  Project:
+    Type: String
+    Default: ai-daily
+    Description: 写进 issue 的 project 标签；端到端测试时临时设为 ai-daily-test，测完改回 ai-daily
+
+Resources:
+  WatcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: ai-daily-log-watch
+      CodeUri: .
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 128
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+      Environment:
+        Variables:
+          INTAKE_FUNCTION_NAME: !Ref IntakeFunctionName
+          PROJECT: !Ref Project
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${IntakeFunctionName}"
+            - Effect: Allow
+              Action: logs:GetLogEvents
+              Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupName}:log-stream:*"
+
+  LogsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WatcherFunction
+      Principal: logs.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupName}:*"
+
+  FailureSubscription:
+    Type: AWS::Logs::SubscriptionFilter
+    DependsOn: LogsInvokePermission
+    Properties:
+      LogGroupName: !Ref LogGroupName
+      # 含 ❌ 或 Traceback 的行；⚠️ 不触发。已用 aws logs test-metric-filter 在真实格式的日志上验证过
+      FilterPattern: '?"❌" ?"Traceback"'
+      DestinationArn: !GetAtt WatcherFunction.Arn
+
+Outputs:
+  FunctionName:
+    Description: 端到端验证时 aws lambda invoke 的目标
+    Value: !Ref WatcherFunction

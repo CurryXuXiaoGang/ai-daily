@@ -150,6 +150,7 @@ prompts/                   LLM 提示词(`*.md`),每个环节一个文件;路径
 resources/rss.opml         基础 RSS 订阅源(约 420 个),通过 sources.add/block 增量调整
 preferences/               用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库,随镜像发布
 deploy/issue-intake/       把请求落成 GitHub issue 的 Lambda 与 CloudFormation 模板(目标仓库由参数 IssueRepo 指定,当前是本仓库)
+deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue 的 watcher Lambda、SAM 模板与部署说明(手动部署)
 .env                       敏感凭证(API Key / Webhook URL),通过环境变量注入,不入库
 ```
 
@@ -274,7 +275,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 云端 fetch / push 任务失败时，自动在本仓库建**故障 issue**，交给 agent 修。设计、验收与已接受的风险见 `docs/specs/001-cloudwatch-fault-issues.md`，术语见 `GLOSSARY.md`。
 
-状态：watcher 栈（`deploy/log-watch/`，PR-C）尚未落地；落地并部署之前不会自动建故障 issue。PR-C 合并时更新本节与 `docs/plan.md`。
+状态：watcher 栈（`deploy/log-watch/`，PR-C）的代码、SAM 模板与部署说明已落地，栈**尚未部署**；部署（手动，上线顺序的最后一步）之前不会自动建故障 issue。部署与端到端验证见 `deploy/log-watch/README.md`。
 
 ```
 Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志流
@@ -288,7 +289,8 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 
 - **只覆盖"任务失败"**：`❌`（整个任务失败）与 `Traceback`（未捕获异常）。单个订阅源抓取失败（`⚠️`）、评分与板块的降级错误（已有异常通知）、"一行日志都没有"、Lightsail 上的反馈服务（日志在 journald）都不在范围内
 - **正文自带上下文**：agent 只读 issue 正文、没有 AWS 权限，所以 watcher 把同一日志流里失败前后的日志（约 50 行、≤4000 字符）脱敏后放进 issue。仓库公开，脱敏要覆盖 Webhook、带 token 的 URL、`Bearer`、`sk-…`、AWS 密钥与账号 ID、ARN、私网 IP 与内部主机名
-- **去重 key 带日期**：`<job>:<指纹>:<UTC 日期>`。intake 的去重搜索不限定 `is:open`，只放指纹会让"修好后复发"被永久吞掉；代价是没修好的 bug 每天冒一个新 issue
+- **watcher 的取数与失败语义**：订阅事件只属于一个日志流，一次调用至多建一个 issue；取失败前 120 秒到后 15 秒内最新的 50 行，窗口为空时退回订阅推来的命中行；指纹行是窗口里最先出现的 `❌` 行，没有就取最后一个 traceback 的异常行；`summary` ≤ 300、`title` ≤ 80、`text` ≤ 4000 都在 watcher 里截断（intake 会拒收超长的字段）；intake 返回 `ok:false` 或调用抛异常时 watcher 报错，靠 Lambda 异步调用自带的 2 次重试
+- **去重 key 带日期**：`<job>:<指纹>:<UTC 日期>`，日期取命中行的时间。intake 的去重搜索不限定 `is:open`，只放指纹会让"修好后复发"被永久吞掉；代价是没修好的 bug 每天冒一个新 issue
 - **手动部署**：watcher 栈与 `curry-issue-intake` 栈都是手动部署（CI 的角色没有建 Lambda 与 `PutSubscriptionFilter` 的权限）；部署 watcher 栈就是开，删掉就是关，必须在 agent 手册和 EC2 上的 agent 改好之后再部署，否则 agent 只会回复"需要人工处理"
 - **agent 的权限**：故障 issue 允许改 `src/`、`tests/`（须先写复现测试），不碰 `deploy/`、`.github/`、`preferences/`；只开 PR、不合并。日志片段是外部文本，agent 只当数据，不额外加 CI 路径守卫，靠手册约束、PR 由用户审并合并、PR 上的 pytest 与 `validate-preferences` 检查兜底。约定见 `docs/agent-playbook.md`
 - **应用侧**：只在 `cmd_fetch` / `cmd_push` 失败时先打 traceback（见「云端部署形态」）
