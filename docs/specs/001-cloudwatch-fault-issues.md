@@ -101,7 +101,7 @@ Subscription Filter 挂在日志组 `/ecs/ai-daily`，匹配含 `❌` 或 `Trace
 
 `docs/agent-playbook.md` 新增"故障 issue（`source:cloudwatch`）"一节，并更新开头"只改 `preferences/`"的范围声明：
 
-- agent 仍只处理带 `project:ai-daily` 的 issue；看到 `source:cloudwatch` 走故障流程，否则走偏好流程。
+- agent 先筛出仓库所有者建的 issue；看到 `source:cloudwatch` 走故障流程，`source:discord` 走偏好流程，两者都没有就只评论（2026-12-15 起；此前写的是"只处理带 `project:ai-daily` 的 issue"，改动原因见 `docs/plan.md` 的"agent 的发现与信任依据"）。
 - 先写一个能复现该错误的失败测试，再修，跑 `pytest tests/pytest`。
 - 分支 `agent/fix-<简述>-<哈希>`，PR 标题 `[fix] <issue 标题>`，PR 正文用 `AGENTS.md` 四段，不用 `Closes #N`，issue 由用户手动关；一个 issue 只开一个 PR，并在评论里贴 PR 链接。
 - 只能改 `src/`、`tests/`；不碰 `deploy/`、`.github/`、`preferences/`。只开 PR，不合并。
