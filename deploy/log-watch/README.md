@@ -79,7 +79,7 @@ aws logs test-metric-filter --filter-pattern '?"❌" ?"Traceback"' --log-event-m
 
 ## 手动端到端验证（上线前跑一次）
 
-需要部署栈的 AWS 凭证，不在自动测试里。用临时的 `Project=ai-daily-test`，让建出的 issue 带 `project:ai-daily-test` 而不是 `project:ai-daily`，EC2 上的 agent 不会接走它。
+需要部署栈的 AWS 凭证，不在自动测试里。用临时的 `Project=ai-daily-test`，让建出的 issue 带 `project:ai-daily-test` 而不是 `project:ai-daily`。手册规定 agent 不处理 `project:` 值不是 `ai-daily` 的 issue（见 [`docs/agent-playbook.md`](../../docs/agent-playbook.md) 总原则 6），所以只要 EC2 上的 agent 已按手册改好，它就不会接走这个测试 issue。**agent 还没改好时不要跑这一步**：测试 issue 同样带 `source:cloudwatch` 且作者是所有者，agent 会把它当真故障去修、开 PR。
 
 1. 部署时把 `Project` 设为 `ai-daily-test`：
 
