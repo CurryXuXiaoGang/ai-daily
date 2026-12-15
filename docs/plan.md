@@ -75,7 +75,7 @@
 
 - ✅ 脱敏加固（`deploy/log-watch/handler.py` 的 `redact`）：对整张脱敏表补"前后粘字符"的自动变体后，发现 `Bearer`、`sk-`、ARN、私网 IP 与此前修过的 AWS 密钥有同类漏洞（凭证紧挨字母或下划线时整串漏过），一并修了：去掉凭证本体上的 `\b`，`sk-` 本体至少 20 位，私网 IP 的边界改为只看数字。测试表改成"模板 + 凭证本体"，每个用例自动再跑 4 个粘字符变体；ARN 的断言改成只看账号 ID 规则碰不到的尾巴，否则 ARN 规则坏了也测不出来
   - 验证：对 `/ecs/ai-daily` 全部 2417 条真实日志，新旧 `redact()` 的输出零差异；11 条脱敏规则逐条禁用，每条都至少让一个测试变红。真实日志里触发这些漏洞所需的"紧挨字符"形态出现 0 次，所以这是加固，不是事故
-  - **需要重新部署 `log-watch`** 才会在线上生效
+  - 已于合并后重新部署 `log-watch`：变更集只改了函数代码（订阅过滤器那一项只是因为引用了被修改的函数而被标成可能变，没有重建）；线上 handler 与 `origin/main` 逐字节一致，`Project` 仍是 `ai-daily`，订阅过滤器与 2 次重试不变；用不带副作用的 `CONTROL_MESSAGE` 事件冒烟，返回 `null`、没有建 issue
 - ✅ PR-C（issue #28）：新增 `deploy/log-watch/`（`handler.py`、SAM `template.yaml`、`README.md`），测试在 `tests/pytest/test_log_watch_lambda.py`
   - 订阅过滤器 `?"❌" ?"Traceback"` 挂在 `/ecs/ai-daily`，命中行经 gzip + base64 的订阅事件推给 watcher；watcher 取同一日志流的上下文、脱敏、算指纹和 `dedupe_key`，同步调用 issue-intake（`source=cloudwatch`），intake 返回 `ok:false` 时抛异常，靠 Lambda 异步调用的 2 次重试兜底
   - 测试只在三个约定的接缝：`lambda_handler`（fake 的 `get_log_events` 与 `invoke`，另用真实的 intake `validate` / `build_body` 核对契约）、`redact`（每类凭证一行的表驱动，外加不得误伤的普通日志行）、`fingerprint` / `dedupe_key`（相对性断言加两个由 `shasum` 算出的固定值）。模板没有提交测试，改用 `cfn-lint` 与一次性脚本核对
