@@ -275,7 +275,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 云端 fetch / push 任务失败时，自动在本仓库建**故障 issue**，交给 agent 修。设计、验收与已接受的风险见 `docs/specs/001-cloudwatch-fault-issues.md`，术语见 `GLOSSARY.md`。
 
-状态：watcher 栈（`deploy/log-watch/`，PR-C）的代码、SAM 模板与部署说明已落地，栈**尚未部署**；部署（手动，上线顺序的最后一步）之前不会自动建故障 issue。部署与端到端验证见 `deploy/log-watch/README.md`。
+状态：watcher 栈（`deploy/log-watch/`）已于 2026-12-15 手动部署并开启（`Project=ai-daily`），端到端验证过一次；此后 fetch / push 任务失败会自动建故障 issue。部署、验证与关闭方式见 `deploy/log-watch/README.md`。
 
 ```
 Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志流

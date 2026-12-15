@@ -77,9 +77,14 @@
   - 订阅过滤器 `?"❌" ?"Traceback"` 挂在 `/ecs/ai-daily`，命中行经 gzip + base64 的订阅事件推给 watcher；watcher 取同一日志流的上下文、脱敏、算指纹和 `dedupe_key`，同步调用 issue-intake（`source=cloudwatch`），intake 返回 `ok:false` 时抛异常，靠 Lambda 异步调用的 2 次重试兜底
   - 测试只在三个约定的接缝：`lambda_handler`（fake 的 `get_log_events` 与 `invoke`，另用真实的 intake `validate` / `build_body` 核对契约）、`redact`（每类凭证一行的表驱动，外加不得误伤的普通日志行）、`fingerprint` / `dedupe_key`（相对性断言加两个由 `shasum` 算出的固定值）。模板没有提交测试，改用 `cfn-lint` 与一次性脚本核对
   - 过滤模式已用 `aws logs test-metric-filter` 在真实格式的日志上验证：命中 `Traceback` 与 `❌` 行，不命中 `⚠️`、`📡`、`✅` 和只有异常名的行，不需要退回 `Traceback` 加 `任务失败`
-  - **未部署**：`log-watch` 栈由用户在上线顺序的最后一步手动部署，端到端验证的命令清单在 `deploy/log-watch/README.md`；`docs/tech-spec.md` 的"监控与故障 issue"一节已改为"代码已落地、栈未部署"
-- ✅ `curry-issue-intake` 已重新部署（变更集只改了 `IntakeFunction` 的代码；线上 handler 与 `origin/main` 逐字节一致）。`log-watch` 栈仍**未部署**
-- 📝 agent 手册改为"拉取所有 issue、自己判断处理哪些"（仅改文档）：信任依据从 `project:ai-daily` 标签换成作者（仓库所有者），改文件须带 `source:discord` / `source:cloudwatch`，其余只评论，`project:` 值不是 `ai-daily` 的不处理；同步改了 `docs/agent-playbook.md` 的总原则 2、6、"发现"一行和"故障 issue"一节，`docs/agents/issue-tracker.md`、`triage-labels.md`，spec 001 第 5 节，`deploy/log-watch/README.md` 的端到端验证说明，`docs/tech-spec.md`。**EC2 上的 agent 要同步这个规则，否则 `log-watch` 端到端验证里的测试 issue 可能被它当真故障去修**
+  - 合并时栈未部署；`log-watch` 栈由用户在上线顺序的最后一步手动部署，端到端验证的命令清单在 `deploy/log-watch/README.md`。部署经过见下面的两条
+- ✅ `curry-issue-intake` 已重新部署（变更集只改了 `IntakeFunction` 的代码；线上 handler 与 `origin/main` 逐字节一致）
+- 📝 agent 手册改为"拉取所有 issue、自己判断处理哪些"（仅改文档）：信任依据从 `project:ai-daily` 标签换成作者（仓库所有者），改文件须带 `source:discord` / `source:cloudwatch`，其余只评论，`project:` 值不是 `ai-daily` 的不处理；同步改了 `docs/agent-playbook.md` 的总原则 2、6、"发现"一行和"故障 issue"一节，`docs/agents/issue-tracker.md`、`triage-labels.md`，spec 001 第 5 节，`deploy/log-watch/README.md` 的端到端验证说明，`docs/tech-spec.md`。**EC2 上的 agent 要同步这个规则，否则 `log-watch` 端到端验证里的测试 issue 可能被它当真故障去修**（用户已确认 superagent 按新规则行事）
+- ✅ `log-watch` 栈（`ai-daily-log-watch`）已部署并开启：
+  - 先以 `Project=ai-daily-test` 部署（变更集 5 项全是新增：函数、执行角色、2 次重试配置、`logs.amazonaws.com` 的调用权限、订阅过滤器），部署前用真实日志与桩 intake 干跑过一遍，确认将要发布的内容
+  - 端到端：合成事件指向 `/ecs/ai-daily` 里 12-14 的真实日志流，建出 #39（标签 `project:ai-daily-test` + `source:cloudwatch`，日志片段在代码围栏里，`dedupe-key` 行与注释都在）；同一事件再调一次返回同一个 issue 与 `duplicate: true`；约 3 分钟内 agent 没有评论、没有开 PR，即跳过了测试 issue。真实日志里的 S3 桶名带着 12 位账号 ID，已被换成 `[account-id]`，是对 `redact()` 的一次真实数据验证
+  - 关闭 #39 后把 `Project` 改回 `ai-daily`（变更集只有函数环境变量；订阅过滤器的 `DestinationArn` 被标成 Modify 只是因为它引用了被修改的函数，`RequiresRecreation: Never`，没有重建）。**切回之后没有再调用 watcher**，避免建出一个会被 agent 接走的真 issue
+  - **没验证的**：真实失败触发整条链路（过滤器投递 → watcher → intake → agent 修复）。第一次真实失败出现时要看 agent 是否先写复现测试再修
 
 **2026-12-14**
 
