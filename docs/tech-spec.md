@@ -292,7 +292,7 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 - **watcher 的取数与失败语义**：订阅事件只属于一个日志流，一次调用至多建一个 issue；取失败前 120 秒到后 15 秒内最新的 50 行，窗口为空时退回订阅推来的命中行；指纹行是窗口里最先出现的 `❌` 行，没有就取最后一个 traceback 的异常行；`summary` ≤ 300、`title` ≤ 80、`text` ≤ 4000 都在 watcher 里截断（intake 会拒收超长的字段）；intake 返回 `ok:false` 或调用抛异常时 watcher 报错，靠 Lambda 异步调用自带的 2 次重试
 - **去重 key 带日期**：`<job>:<指纹>:<UTC 日期>`，日期取命中行的时间。intake 的去重搜索不限定 `is:open`，只放指纹会让"修好后复发"被永久吞掉；代价是没修好的 bug 每天冒一个新 issue
 - **手动部署**：watcher 栈与 `curry-issue-intake` 栈都是手动部署（CI 的角色没有建 Lambda 与 `PutSubscriptionFilter` 的权限）；部署 watcher 栈就是开，删掉就是关，必须在 agent 手册和 EC2 上的 agent 改好之后再部署，否则 agent 只会回复"需要人工处理"
-- **agent 的权限**：故障 issue 允许改 `src/`、`tests/`（须先写复现测试），不碰 `deploy/`、`.github/`、`preferences/`；只开 PR、不合并。日志片段是外部文本，agent 只当数据，不额外加 CI 路径守卫，靠手册约束、PR 由用户审并合并、PR 上的 pytest 与 `validate-preferences` 检查兜底。约定见 `docs/agent-playbook.md`
+- **agent 的权限**：agent 拉取所有 issue，只处理仓库所有者建的（陌生人的一律忽略，`project:` 值不是 `ai-daily` 的也不处理）；改文件必须带 `source:discord` / `source:cloudwatch`，其余只评论。故障 issue 允许改 `src/`、`tests/`（须先写复现测试），不碰 `deploy/`、`.github/`、`preferences/`；只开 PR、不合并。日志片段是外部文本，agent 只当数据，不额外加 CI 路径守卫，靠手册约束、PR 由用户审并合并、PR 上的 pytest 与 `validate-preferences` 检查兜底。约定见 `docs/agent-playbook.md`
 - **应用侧**：只在 `cmd_fetch` / `cmd_push` 失败时先打 traceback（见「云端部署形态」）
 
 ## systemd 部署形态
