@@ -41,7 +41,8 @@ SENSITIVE_QUERY_RE = re.compile(
 ARN_RE = re.compile(r"\barn:aws[\w-]*:[^\s\"'<>,;]+")
 BEARER_RE = re.compile(r"\bBearer\s+[\w.~+/=-]+", re.I)
 SK_KEY_RE = re.compile(r"\bsk-[\w-]{8,}")
-AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+# 不加 \b：密钥紧挨着别的字符时也要替换，宁可多替换一段大写字母
+AWS_ACCESS_KEY_RE = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
 # token=…、secret: …、"password": "…"；名字必须以这些词结尾，所以 max_tokens: 4096 不受影响
 ASSIGNMENT_RE = re.compile(
     r"""(\b[\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)["']?[ \t]*[:=][ \t]*["']?)([^\s"',;&}]+)""",

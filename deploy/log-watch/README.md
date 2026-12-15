@@ -75,7 +75,7 @@ aws logs test-metric-filter --filter-pattern '?"❌" ?"Traceback"' --log-event-m
   "✅ LLM 接口可用"
 ```
 
-预期 `matches` 里只有 `Traceback (most recent call last):` 和两条 `❌` 行，`⚠️`、`📡`、`✅` 与只有异常名的 `RuntimeError: boom` 不命中。本工单实现时已用上面的命令验证通过。如果将来某个区域或 CLI 版本不认引号里的 `❌`，把模板里的 `FilterPattern` 改成 `?"Traceback" ?"任务失败"`，并同样验证一次。
+预期 `matches` 里只有 `Traceback (most recent call last):` 和两条 `❌` 行，`⚠️`、`📡`、`✅` 与只有异常名的 `RuntimeError: boom` 不命中。上面的命令用真实格式的日志验证过。如果将来某个区域或 CLI 版本不认引号里的 `❌`，把模板里的 `FilterPattern` 改成 `?"Traceback" ?"任务失败"`，并同样验证一次。
 
 ## 手动端到端验证（上线前跑一次）
 

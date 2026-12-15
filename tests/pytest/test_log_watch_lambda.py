@@ -360,6 +360,8 @@ def test_payload_carries_the_dedupe_key_and_fingerprint_of_the_failure(watch):
         ("401 invalid api key sk-ant-api03-AbCdEf_123456789-xyz", "sk-ant-api03-AbCdEf_123456789-xyz", "401 invalid api key"),
         ("credentials AKIAIOSFODNN7EXAMPLE invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
         ("credentials ASIAIOSFODNN7EXAMPLE invalid", "ASIAIOSFODNN7EXAMPLE", "invalid"),
+        ("credentials keyAKIAIOSFODNN7EXAMPLE invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
+        ("credentials AKIAIOSFODNN7EXAMPLEextra invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
         ("account 123456789012 is not authorized", "123456789012", "is not authorized"),
         ("User: arn:aws:sts::123456789012:assumed-role/ai-daily-task/session is not authorized", "arn:aws:sts::123456789012:assumed-role/ai-daily-task/session", "is not authorized"),
         ("login failed token=abc123XYZ end", "abc123XYZ", "login failed"),
@@ -378,7 +380,7 @@ def test_payload_carries_the_dedupe_key_and_fingerprint_of_the_failure(watch):
     ids=[
         "discord-webhook", "discordapp-webhook", "feishu-webhook",
         "url-access-token", "url-api-key", "url-signature", "url-password", "url-userinfo",
-        "bearer", "sk-key", "sk-ant-key", "akia", "asia", "account-id", "arn",
+        "bearer", "sk-key", "sk-ant-key", "akia", "asia", "akia-glued-prefix", "akia-glued-suffix", "account-id", "arn",
         "assign-token", "assign-secret-colon", "assign-json-password", "assign-env-api-key",
         "ip-10", "ip-172-16", "ip-172-31", "ip-192-168", "ip-link-local",
         "host-ec2-internal", "host-internal", "host-local",
