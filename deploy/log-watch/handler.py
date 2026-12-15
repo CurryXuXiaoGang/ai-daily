@@ -38,10 +38,11 @@ USERINFO_RE = re.compile(r"https?://[^/?#\s]*@", re.I)
 SENSITIVE_QUERY_RE = re.compile(
     r"[?&;](?:[\w.%-]*(?:token|key|secret|signature|password|passwd|pwd|credential)s?|sig|auth)=", re.I
 )
-ARN_RE = re.compile(r"\barn:aws[\w-]*:[^\s\"'<>,;]+")
-BEARER_RE = re.compile(r"\bBearer\s+[\w.~+/=-]+", re.I)
-SK_KEY_RE = re.compile(r"\bsk-[\w-]{8,}")
-# 不加 \b：密钥紧挨着别的字符时也要替换，宁可多替换一段大写字母
+# 凭证本体不用 \b 锚定：它紧挨着别的字符（日志拼接、变量名前缀）时也要替换，宁可多替换
+ARN_RE = re.compile(r"arn:aws[\w-]*:[^\s\"'<>,;]+")
+BEARER_RE = re.compile(r"Bearer\s+[\w.~+/=-]+", re.I)
+# 本体至少 20 位（真实的 sk- 密钥都在 32 位以上），没有 \b 也不会误伤 task-definition-name 这类词
+SK_KEY_RE = re.compile(r"sk-[\w-]{20,}")
 AWS_ACCESS_KEY_RE = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
 # token=…、secret: …、"password": "…"；名字必须以这些词结尾，所以 max_tokens: 4096 不受影响
 ASSIGNMENT_RE = re.compile(
@@ -49,9 +50,9 @@ ASSIGNMENT_RE = re.compile(
     re.I,
 )
 ACCOUNT_ID_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
-# 10/8、172.16/12、192.168/16，以及 ECS 任务元数据所在的 169.254/16
+# 10/8、172.16/12、192.168/16，以及 ECS 任务元数据所在的 169.254/16；边界只看数字，所以 110.0.3.17 不会被当成 10.0.3.17
 PRIVATE_IP_RE = re.compile(
-    r"\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2})\b"
+    r"(?<![\d.])(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2})(?!\d)"
 )
 INTERNAL_HOST_RE = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.(?:internal|local)\b")
 

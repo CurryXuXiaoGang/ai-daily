@@ -344,50 +344,67 @@ def test_payload_carries_the_dedupe_key_and_fingerprint_of_the_failure(watch):
     assert payload["context"]["fingerprint"] == "9cf941b85e37"
 
 
+# (id, 带 {} 的日志行, {} 处的凭证, 必须消失的部分, 必须保留的诊断文字)
+REDACT_CASES = [
+    ("discord-webhook", "POST {} returned 429", "https://discord.com/api/webhooks/1234567890/AbCdEfGhIjKlMnOpQrStUv-_xyz", "AbCdEfGhIjKlMnOpQrStUv-_xyz", "returned 429"),
+    ("discordapp-webhook", "POST {} timed out", "https://discordapp.com/api/webhooks/1234567890/QWErty_ASDfgh-zxcvbn1", "QWErty_ASDfgh-zxcvbn1", "timed out"),
+    ("feishu-webhook", "POST {} -> 400", "https://open.feishu.cn/open-apis/bot/v2/hook/3f2504e0-4f89-11d3-9a0c-0305e82c3301", "3f2504e0-4f89-11d3-9a0c-0305e82c3301", "-> 400"),
+    ("url-access-token", "GET {} failed", "https://api.example.com/v1/items?page=2&access_token=abc123SECRET", "abc123SECRET", "failed"),
+    ("url-api-key", "GET {} failed", "https://api.example.com/v1/items?api_key=ZZtop99", "ZZtop99", "failed"),
+    ("url-signature", "GET {} failed", "https://s3.example.com/f?X-Amz-Signature=0a1b2c3d4e5f6a7b8c9d", "0a1b2c3d4e5f6a7b8c9d", "failed"),
+    ("url-password", "GET {} rejected", "https://api.example.com/login?user=bob&password=hunter2", "hunter2", "rejected"),
+    ("url-userinfo", "clone {} failed", "https://deploy:p4ssw0rdValue@git.example.com/repo.git", "p4ssw0rdValue", "failed"),
+    ("bearer", "Authorization: {} rejected", "Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig-Value_1", "eyJhbGciOiJIUzI1NiJ9", "rejected"),
+    ("sk-key", "401 invalid api key {}", "sk-1234567890abcdefghijklmnop", "sk-1234567890abcdefghijklmnop", "401 invalid api key"),
+    ("sk-ant-key", "401 invalid api key {}", "sk-ant-api03-AbCdEf_123456789-xyz", "sk-ant-api03-AbCdEf_123456789-xyz", "401 invalid api key"),
+    ("akia", "credentials {} invalid", "AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE", "invalid"),
+    ("asia", "credentials {} invalid", "ASIAIOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE", "invalid"),
+    ("account-id", "account {} is not authorized", "123456789012", "123456789012", "is not authorized"),
+    # 断言只看账号 ID 规则碰不到的尾巴：整串 ARN 会被账号 ID 规则改掉，ARN 规则坏了也测不出来
+    ("arn", "User: {} is not authorized", "arn:aws:sts::123456789012:assumed-role/ai-daily-task/session", "assumed-role/ai-daily-task/session", "is not authorized"),
+    ("assign-token", "login failed {} end", "token=abc123XYZ", "abc123XYZ", "login failed"),
+    ("assign-secret-colon", "{} end", "secret: s3cr3tValue", "s3cr3tValue", "end"),
+    ("assign-json-password", '{"password": "{}", "user": "bob"}', "hunter2", "hunter2", '"user": "bob"'),
+    ("assign-env-api-key", "{} missing", "DEEPSEEK_API_KEY=xyz789", "xyz789", "missing"),
+    ("ip-10", "connect to {}:443 refused", "10.0.3.17", "10.0.3.17", "refused"),
+    ("ip-172-16", "connect to {} refused", "172.16.5.4", "172.16.5.4", "refused"),
+    ("ip-172-31", "connect to {} refused", "172.31.0.9", "172.31.0.9", "refused"),
+    ("ip-192-168", "connect to {} refused", "192.168.1.20", "192.168.1.20", "refused"),
+    ("ip-link-local", "GET http://{}/v2/credentials failed", "169.254.170.2", "169.254.170.2", "failed"),
+    ("host-ec2-internal", "lookup {} failed", "ip-10-0-3-17.ec2.internal", "ip-10-0-3-17.ec2.internal", "failed"),
+    ("host-internal", "lookup {} failed", "db.corp.internal", "db.corp.internal", "failed"),
+    ("host-local", "lookup {} failed", "printer.local", "printer.local", "failed"),
+]
+# 凭证紧挨着别的字符（日志拼接、变量名前缀）时也必须被替换
+GLUED = {"x-before": ("x", ""), "_-before": ("_", ""), "x-after": ("", "x"), "x-both": ("x", "x")}
+# 主机名后面粘了字符就不再是 .internal / .local 了，所以主机名只测"前面粘"
+GLUED_CASES = [
+    pytest.param(*case[1:], glue, id=f"{case[0]}:{glue}")
+    for case in REDACT_CASES
+    for glue, (_, after) in GLUED.items()
+    if not (after and case[0].startswith("host-"))
+]
+
+
+def _fill(template, token):
+    return template.replace("{}", token)
+
+
 @pytest.mark.parametrize(
-    "text, secret, keep",
-    [
-        ("POST https://discord.com/api/webhooks/1234567890/AbCdEfGhIjKlMnOpQrStUv-_xyz returned 429", "AbCdEfGhIjKlMnOpQrStUv-_xyz", "returned 429"),
-        ("POST https://discordapp.com/api/webhooks/1234567890/QWErty_ASDfgh-zxcvbn1 timed out", "QWErty_ASDfgh-zxcvbn1", "timed out"),
-        ("POST https://open.feishu.cn/open-apis/bot/v2/hook/3f2504e0-4f89-11d3-9a0c-0305e82c3301 -> 400", "3f2504e0-4f89-11d3-9a0c-0305e82c3301", "-> 400"),
-        ("GET https://api.example.com/v1/items?page=2&access_token=abc123SECRET failed", "abc123SECRET", "failed"),
-        ("GET https://api.example.com/v1/items?api_key=ZZtop99 failed", "ZZtop99", "failed"),
-        ("GET https://s3.example.com/f?X-Amz-Signature=0a1b2c3d4e5f6a7b8c9d failed", "0a1b2c3d4e5f6a7b8c9d", "failed"),
-        ("GET https://api.example.com/login?user=bob&password=hunter2 rejected", "hunter2", "rejected"),
-        ("clone https://deploy:p4ssw0rdValue@git.example.com/repo.git failed", "p4ssw0rdValue", "failed"),
-        ("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig-Value_1 rejected", "eyJhbGciOiJIUzI1NiJ9", "rejected"),
-        ("401 invalid api key sk-1234567890abcdefghijklmnop", "sk-1234567890abcdefghijklmnop", "401 invalid api key"),
-        ("401 invalid api key sk-ant-api03-AbCdEf_123456789-xyz", "sk-ant-api03-AbCdEf_123456789-xyz", "401 invalid api key"),
-        ("credentials AKIAIOSFODNN7EXAMPLE invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
-        ("credentials ASIAIOSFODNN7EXAMPLE invalid", "ASIAIOSFODNN7EXAMPLE", "invalid"),
-        ("credentials keyAKIAIOSFODNN7EXAMPLE invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
-        ("credentials AKIAIOSFODNN7EXAMPLEextra invalid", "AKIAIOSFODNN7EXAMPLE", "invalid"),
-        ("account 123456789012 is not authorized", "123456789012", "is not authorized"),
-        ("User: arn:aws:sts::123456789012:assumed-role/ai-daily-task/session is not authorized", "arn:aws:sts::123456789012:assumed-role/ai-daily-task/session", "is not authorized"),
-        ("login failed token=abc123XYZ end", "abc123XYZ", "login failed"),
-        ("secret: s3cr3tValue end", "s3cr3tValue", "end"),
-        ('{"password": "hunter2", "user": "bob"}', "hunter2", '"user": "bob"'),
-        ("DEEPSEEK_API_KEY=xyz789 missing", "xyz789", "missing"),
-        ("connect to 10.0.3.17:443 refused", "10.0.3.17", "refused"),
-        ("connect to 172.16.5.4 refused", "172.16.5.4", "refused"),
-        ("connect to 172.31.0.9 refused", "172.31.0.9", "refused"),
-        ("connect to 192.168.1.20 refused", "192.168.1.20", "refused"),
-        ("GET http://169.254.170.2/v2/credentials failed", "169.254.170.2", "failed"),
-        ("lookup ip-10-0-3-17.ec2.internal failed", "ip-10-0-3-17.ec2.internal", "failed"),
-        ("lookup db.corp.internal failed", "db.corp.internal", "failed"),
-        ("lookup printer.local failed", "printer.local", "failed"),
-    ],
-    ids=[
-        "discord-webhook", "discordapp-webhook", "feishu-webhook",
-        "url-access-token", "url-api-key", "url-signature", "url-password", "url-userinfo",
-        "bearer", "sk-key", "sk-ant-key", "akia", "asia", "akia-glued-prefix", "akia-glued-suffix", "account-id", "arn",
-        "assign-token", "assign-secret-colon", "assign-json-password", "assign-env-api-key",
-        "ip-10", "ip-172-16", "ip-172-31", "ip-192-168", "ip-link-local",
-        "host-ec2-internal", "host-internal", "host-local",
-    ],
+    "template, token, secret, keep",
+    [pytest.param(*case[1:], id=case[0]) for case in REDACT_CASES],
 )
-def test_redact_removes_secrets_and_keeps_the_surrounding_diagnosis(mod, text, secret, keep):
-    redacted = mod.redact(text)
+def test_redact_removes_secrets_and_keeps_the_surrounding_diagnosis(mod, template, token, secret, keep):
+    redacted = mod.redact(_fill(template, token))
+
+    assert secret not in redacted
+    assert keep in redacted
+
+
+@pytest.mark.parametrize("template, token, secret, keep, glue", GLUED_CASES)
+def test_redact_still_removes_a_secret_glued_to_neighbouring_characters(mod, template, token, secret, keep, glue):
+    before, after = GLUED[glue]
+    redacted = mod.redact(_fill(template, before + token + after))
 
     assert secret not in redacted
     assert keep in redacted
@@ -403,6 +420,10 @@ def test_redact_removes_secrets_and_keeps_the_surrounding_diagnosis(mod, text, s
         "max_tokens: 4096",
         "connect to 8.8.8.8:53 ok",
         "connect to 172.32.0.1 ok",
+        "connect to 110.0.3.17 ok",
+        "connect to 210.10.1.5 ok",
+        "Starting task-definition-name now",
+        "risk-management feed updated",
         'File "/app/src/main.py", line 510, in cmd_fetch',
         "Traceback (most recent call last):",
     ],
