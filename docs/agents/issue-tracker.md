@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and tickets for this repo live as GitHub issues. Use the `gh` CLI for all operations. Full specs are the one exception: see **本仓库的补充**.
+Issues for this repo live as GitHub issues. Use the `gh` CLI for all operations. Two exceptions: full specs, and the tickets `/to-tickets` breaks a spec into (these are local files, not issues). See **本仓库的补充**.
 
 ## Conventions
 
@@ -23,7 +23,9 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 - **公开仓库**：issue、评论、标签都人人可见，不要写密钥、内部地址或公司内部信息。
 - **`project:ai-daily`、`source:discord`、`source:cloudwatch` 不要加**：它们由 issue-intake Lambda 建 issue 时打上，属于两条链路——Discord 反馈（`source:discord`，agent 改 `preferences/`）和云端任务失败的故障 issue（`source:cloudwatch`，由 CloudWatch 日志触发的 watcher 调用 intake 建出，agent 改 `src/`、`tests/`），见 `docs/agent-playbook.md`。外部 DeepSeek harness agent 会拉取所有 issue，只处理仓库所有者建的（`gh` 建的实现工单作者也是所有者，所以会被它读到），但**只有带 `source:discord` / `source:cloudwatch` 的才会改文件**，其余至多评论一条。所以 skill 建的实现工单（包括拆 PR 用的子 issue）不带这些标签，agent 就不会为它们开 PR；一旦手动加上 `source:*`，agent 就会按偏好 / 故障流程去改文件。
 - **`gh` 版本**：当前是 2.92.0，低于原生 `--parent`、`--blocked-by` 所需的 2.94。设置子 issue 和阻塞关系时用上面 "Older `gh`" 的 `gh api` 写法；升级到 2.94 以上后可以改用原生参数。
-- **完整 spec 例外**：`AGENTS.md` 规定新功能等需要完整规格的改动，写成 `docs/specs/NNN-<name>.md`，**等用户批准后再写代码**。所以 `/to-spec` 产出的 spec 写成这个文件，不用 `gh issue create`，也不打 `ready-for-agent` 标签；`/to-tickets` 拆出的 ticket 和 `/triage` 处理的 issue 仍然用 GitHub issue。
+- **完整 spec 例外**：`AGENTS.md` 规定新功能等需要完整规格的改动，写成 `docs/specs/NNN-<name>.md`，**等用户批准后再写代码**。所以 `/to-spec` 产出的 spec 写成这个文件，不用 `gh issue create`，也不打 `ready-for-agent` 标签。
+- **ticket 写本地文件，不发 GitHub issue**：`/to-tickets` 拆出的 ticket 按 skill 的本地模式写到 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，`NN` 从 `01` 起按依赖顺序编号，"Blocked by" 写被依赖的 ticket 编号和标题，`Status` 沿用 `ready-for-agent`。`.scratch/` 在 `.gitignore` 里，不入库：ticket 只是进度状态，拆分与依赖顺序记在 spec 的"拆分与顺序"里，做了什么留在 PR 描述和 `docs/plan.md` 的开发进度里。`/implement` 读这些本地文件，不去 GitHub 找。`/triage` 处理的仍是 GitHub issue（Discord 反馈与故障 issue）。
+  - 因为 ticket 不进 GitHub，上面"不要加 `source:*`"那条只剩 `/triage` 与手动建 issue 的情形需要留意；子 issue 与 `blocked_by` 的 `gh api` 写法也只在手动建 issue 时才用到。
 
 ## Pull requests as a triage surface
 
