@@ -330,8 +330,11 @@ class _ScriptedSession:
         return _ScriptedPost(_ScriptedSession.outcomes.pop(0))
 
 
-def _completion(text):
-    return {"choices": [{"message": {"content": text}}]}
+def _completion(text, finish_reason=None):
+    choice = {"message": {"content": text}}
+    if finish_reason is not None:
+        choice["finish_reason"] = finish_reason
+    return {"choices": [choice]}
 
 
 @pytest.fixture
@@ -418,6 +421,52 @@ class TestCallLlmRetries:
         ]
         assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "ok"
         assert _ScriptedSession.calls == 2
+
+    @pytest.mark.asyncio
+    async def test_a_truncated_completion_raises_instead_of_returning_half_a_digest(self, sleeps):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(200, data=_completion("半截早报", finish_reason="length"))
+        ]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", {**CLAUDE_SSO_CONFIG, "max_tokens": 16000})
+        assert str(err.value) == (
+            "LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens=16000)，"
+            "请调大 llm.max_tokens"
+        )
+        assert "半截早报" not in str(err.value)
+
+    @pytest.mark.asyncio
+    async def test_a_truncated_completion_is_not_retried(self, sleeps):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(200, data=_completion("半截", finish_reason="length")),
+            _ScriptedResp(200, data=_completion("不该被取到")),
+        ]
+        with pytest.raises(RuntimeError):
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert _ScriptedSession.calls == 1
+        assert sleeps == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("finish_reason", ["stop", None])
+    async def test_a_completed_response_is_returned_with_or_without_finish_reason(
+        self, sleeps, finish_reason
+    ):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(200, data=_completion("完整早报", finish_reason=finish_reason))
+        ]
+        assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "完整早报"
+
+    @pytest.mark.asyncio
+    async def test_truncation_without_a_configured_max_tokens_says_so(self, sleeps):
+        _ScriptedSession.outcomes = [
+            _ScriptedResp(200, data=_completion("半截", finish_reason="length"))
+        ]
+        with pytest.raises(RuntimeError) as err:
+            await call_llm("hi", dict(CLAUDE_SSO_CONFIG))
+        assert str(err.value) == (
+            "LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens 未设置)，"
+            "请设置或调大 llm.max_tokens"
+        )
 
     @pytest.mark.asyncio
     async def test_a_hanging_request_times_out_and_is_retried(self, sleeps):

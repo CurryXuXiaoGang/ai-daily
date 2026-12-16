@@ -169,6 +169,10 @@ class _BadResponseError(Exception):
     """200 但内容不是预期的 JSON（常见于网关返回的登录页）；不重试，也不带原始异常的文字"""
 
 
+class _TruncatedError(Exception):
+    """finish_reason 是 length：正文被 max_tokens 截断；同样的输入重试只会再截断一次"""
+
+
 class _HttpStatusError(Exception):
     """短语取自标准库而非服务端的 reason，响应体也不带：二者都可能被网关塞进 SSO 地址或 token"""
 
@@ -231,9 +235,14 @@ async def call_llm(
                     raise _HttpStatusError(resp.status)
                 try:
                     data = await resp.json()
-                    return data["choices"][0]["message"]["content"]
+                    choice = data["choices"][0]
+                    content = choice["message"]["content"]
+                    finish_reason = choice.get("finish_reason")
                 except (aiohttp.ClientError, ValueError, LookupError, TypeError):
                     raise _BadResponseError() from None
+                if finish_reason == "length":
+                    raise _TruncatedError()
+                return content
 
     failure = ""
     for attempt in range(max_retries + 1):
@@ -243,6 +252,15 @@ async def call_llm(
             content = await asyncio.wait_for(request_once(), timeout)
         except _BadResponseError:
             raise RuntimeError("LLM API错误: 响应格式不符") from None
+        except _TruncatedError:
+            limit = config.get("max_tokens")
+            if limit:
+                detail, advice = f"llm.max_tokens={limit}", "请调大"
+            else:
+                detail, advice = "llm.max_tokens 未设置", "请设置或调大"
+            raise RuntimeError(
+                f"LLM API错误: 输出被截断(finish_reason=length, {detail})，{advice} llm.max_tokens"
+            ) from None
         except _HttpStatusError as exc:
             failure = exc.description
             if exc.status not in RETRY_STATUSES:
