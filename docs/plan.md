@@ -74,6 +74,12 @@
 
 ## 开发进度
 
+**2026-12-16**
+
+- ✅ `call_llm` 遇到 `finish_reason=length` 抛错：此前截断的早报会被当成正常内容推出去（12-15 回放时踩到，见下面"踩到的坑"）。现在抛 `RuntimeError("LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens=…)，请调大 llm.max_tokens")`，不重试，调用方原有的 `except Exception` 把它送进异常通知；JSON 模式（评分、反馈分类）一并适用；网关没带 `finish_reason` 字段、或是 `stop` 时照常返回。`tests/pytest/test_llm.py` 新增 5 个用例，全量 1014 个通过
+  - 只检查了评分与即时推送两处调用方的异常处理，`classifier.py` 和洞察等其余调用方没逐个看，靠"异常一律往上抛或被各自的 `except Exception` 接住"这一点成立
+  - **仍待用户核对**：线上模型的 `llm.max_tokens` 是否有余量。这次只保证"截断会报错"，不保证"不截断"；若线上也会撞到，早报会变成异常通知而不是推送
+
 **2026-12-15**
 
 - 📝 早报质量：经 `/grill-with-docs` 逐项确认 15 项决定，写成 `docs/specs/002-digest-quality.md`，**已批准**，拆成 5 个本地 ticket（`.scratch/digest-quality/issues/`，不入库）：01 回放脚本、02 一手来源白名单与链接规则（依赖 01）、03 顶部今日要点、04 版式（依赖 01、02）、05 洞察重写（依赖 01、04）；开始时 01 与 03 可并行。拆分最初发成了 GitHub issue #43–#48，当天按用户要求全部关闭、改为本地 ticket（见"ticket 写本地文件"）
