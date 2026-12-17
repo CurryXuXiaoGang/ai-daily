@@ -119,6 +119,7 @@ src/                       运行时代码
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
+├── source_health_report.py 沉默订阅源报告:从健康记录里找出最近 N 天每轮都没产出条目的订阅源(纯函数,`silent-sources` 子命令调用)
 ├── first_party.py         一手来源白名单:加载名单、给汇总用的条目打 `first_party` 标记
 ├── feedback/              Discord 回复反馈(应用只调 Lambda 建 issue;偏好存于 preferences/,fetch/push 只读)
 │   ├── classifier.py      LLM 判断消息是请求还是闲聊,生成 issue 标题与摘要
