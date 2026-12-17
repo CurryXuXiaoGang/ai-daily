@@ -117,7 +117,6 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
     return closest == min(today_fires)
 
 
-# 去重只读当天和前一天的抓取文件，窗口更长会让已入库的条目被当成新条目重复入库
 MAX_FETCH_LOOKBACK_MINUTES = 1440
 
 

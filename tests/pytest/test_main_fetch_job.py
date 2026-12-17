@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.sections.rss.section import collect_entries_for_push
 from tests.pytest.fetch_job_helpers import FetchJobHarness
 
-MIDNIGHT_UTC = "Thu, 17 Dec 2026 00:00:00 +0000"
+DATE_ONLY_PUBDATE = "Thu, 17 Dec 2026 00:00:00 +0000"
 
 
 def _config(sample_config, lookback_minutes=1440):
@@ -50,7 +50,7 @@ class TestLookbackWindow:
         now = datetime.now(timezone.utc)
         h.feed("Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
 
-        with pytest.raises(ValueError, match="1440"):
+        with pytest.raises(ValueError, match="1440.*去重"):
             await h.run(now=now)
 
         assert h.saved_titles() == []
@@ -60,7 +60,7 @@ class TestLookbackWindow:
         self, tmp_path, monkeypatch, sample_config
     ):
         h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
-        h.feed("Anthropic News", [(t, f"https://a.test/{t}", MIDNIGHT_UTC) for t in "abc"])
+        h.feed("Anthropic News", [(t, f"https://a.test/{t}", DATE_ONLY_PUBDATE) for t in "abc"])
 
         await h.run(now=datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc))
 
@@ -73,7 +73,7 @@ class TestLookbackWindow:
         h = FetchJobHarness(
             tmp_path, monkeypatch, _config(sample_config, lookback_minutes=120)
         )
-        h.feed("Anthropic News", [(t, f"https://a.test/{t}", MIDNIGHT_UTC) for t in "abc"])
+        h.feed("Anthropic News", [(t, f"https://a.test/{t}", DATE_ONLY_PUBDATE) for t in "abc"])
 
         await h.run(now=datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc))
 
