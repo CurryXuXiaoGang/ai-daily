@@ -83,9 +83,8 @@ def _parse_feed_entries(content, feed_info: Dict, cutoff_time: datetime) -> List
     for entry in feed.entries:
         pub_date = parse_entry_time(entry)
 
-        # RSS 通常按时间倒序排列，一旦发现过期直接跳出
         if pub_date and pub_date < cutoff_time:
-            break
+            continue
 
         entries.append(
             {
