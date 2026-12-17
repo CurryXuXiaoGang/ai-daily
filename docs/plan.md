@@ -84,7 +84,8 @@
   - 健康记录写在"没有条目就返回"之前，所以一轮什么都没抓到（或窗口里全是旧条目）也留下"成功、0 条"，与失败可区分
   - `cleanup_old_files` 增加 `source-health-*.jsonl`，沿用 `filter.keep_days`；云端同步**不用改**：`state_sync` 的 `pull` / `push` 本来就处理 `news-data/` 下所有文件，用 `TestSourceHealthSync` 证明（两个先后的抓取任务各自是全新目录，靠 `pull` 取回当天已有的行再追加，S3 上最终有两行）；`pull --only-fetch`（Lightsail 反馈同步用）不会带上它，也不需要
   - 6 个新用例里，"成功及条目数"、"失败类别且不影响其他订阅源"、"过期文件被清理"先红后绿；"不泄露异常原文和地址"、"每轮都保留、空轮也记"、"跨抓取任务经 S3 保留"写出来就绿，是守卫。做过变异检验，三个守卫各自能抓到对应的破坏：把追加改成覆盖、让 `push` 跳过非 `fetch-/push-/notify-` 文件、把异常文字拼进 `error`
-  - 5 个已有的 `test_fetcher.py` 用例和 3 个手动脚本（`tests/fetch_news.py`、`tests/fetch_nitter.py`、`tests/manual_trigger_fetch_loop_llm_error.py`）跟着新的返回类型改了
+  - 6 个已有的 `test_fetcher.py` 用例和 3 个手动脚本（`tests/fetch_news.py`、`tests/fetch_nitter.py`、`tests/manual_trigger_fetch_loop_llm_error.py`）跟着新的返回类型改了
+  - 失败类别在真实库上验证过：本机起 HTTP 服务端，对 aiohttp 和 requests 两条路径分别试 HTTP 500、超时、端口拒绝、域名无法解析，八种都归到预期的类别（aiohttp 超时抛的是内置 `TimeoutError`，测试里的假异常与它一致），所以测试里的假异常没有偏离真实行为
   - 没有类型检查工具（`pyproject.toml` 里没配 mypy / pyright），靠测试覆盖
 
 **2026-12-17**
