@@ -1,5 +1,6 @@
 """整轮抓取任务的行为：窗口、入库、即时推送的新鲜度"""
 
+import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,8 +9,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+from src.fetcher import FeedHTTPError
 from src.sections.rss.section import collect_entries_for_push
-from tests.pytest.fetch_job_helpers import FetchJobHarness
+from tests.pytest.fetch_job_helpers import FetchJobHarness, rss_xml
 
 DATE_ONLY_PUBDATE = "Thu, 17 Dec 2026 00:00:00 +0000"
 
@@ -208,3 +210,106 @@ class TestImmediatePushFreshness:
         await h.run()
 
         assert h.immediate_push_inputs == [["undated news"]]
+
+
+class TestSourceHealthRecord:
+    @pytest.mark.asyncio
+    async def test_a_feed_with_nothing_in_the_window_is_recorded_as_success_with_zero_entries(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.feed(
+            "Busy Blog",
+            [
+                ("new 1", "https://a.test/1", now - timedelta(hours=1)),
+                ("new 2", "https://a.test/2", now - timedelta(hours=2)),
+                ("expired", "https://a.test/3", now - timedelta(days=3)),
+            ],
+        )
+        h.feed("Quiet Blog", [("expired", "https://b.test/1", now - timedelta(days=3))])
+
+        await h.run(now=now)
+
+        [round_] = h.health_rounds()
+        assert round_["Busy Blog"] == {"title": "Busy Blog", "ok": True, "entries": 2}
+        assert round_["Quiet Blog"] == {"title": "Quiet Blog", "ok": True, "entries": 0}
+
+    @pytest.mark.asyncio
+    async def test_failures_are_recorded_by_category_and_do_not_affect_other_feeds(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.failing_feed("Slow Blog", asyncio.TimeoutError())
+        h.failing_feed("Broken Blog", FeedHTTPError(500))
+        h.feed("Good Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
+
+        await h.run(now=now)
+
+        [round_] = h.health_rounds()
+        assert round_["Slow Blog"] == {"title": "Slow Blog", "ok": False, "error": "timeout"}
+        assert round_["Broken Blog"] == {"title": "Broken Blog", "ok": False, "error": "http_500"}
+        assert round_["Good Blog"] == {"title": "Good Blog", "ok": True, "entries": 1}
+        assert h.saved_titles() == ["news"]
+
+    @pytest.mark.asyncio
+    async def test_neither_error_text_nor_feed_address_reaches_the_record(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        h.failing_feed(
+            "Gateway Blog",
+            RuntimeError("denied: https://sso.internal.example/login?token=SECRET123"),
+        )
+
+        await h.run(now=datetime.now(timezone.utc))
+
+        raw = "".join(f.read_text() for f in h.data_dir.glob("source-health-*"))
+        assert "Gateway Blog" in raw
+        for leaked in ("SECRET123", "sso.internal.example", "denied", "feeds.test"):
+            assert leaked not in raw
+        assert h.health_rounds()[0]["Gateway Blog"]["error"] == "other"
+
+    @pytest.mark.asyncio
+    async def test_every_round_of_the_day_is_kept_even_when_a_round_finds_nothing(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.feed("Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
+        flaky = FeedHTTPError(503)
+
+        await h.run(now=now)
+        h.responses[next(iter(h.responses))] = flaky
+        await h.run(now=now + timedelta(minutes=1))
+        h.responses[next(iter(h.responses))] = rss_xml([])
+        await h.run(now=now + timedelta(minutes=2))
+
+        assert [r["Blog"].get("error") or r["Blog"]["entries"] for r in h.health_rounds()] == [
+            1,
+            "http_503",
+            0,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_health_files_past_the_retention_period_are_cleaned_up(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        config = _config(sample_config)
+        h = FetchJobHarness(tmp_path, monkeypatch, config)
+        now = datetime.now(timezone.utc)
+        keep_days = config["filter"]["keep_days"]
+        h.data_dir.mkdir()
+        old_day = (now - timedelta(days=keep_days + 2)).date().isoformat()
+        recent_day = (now - timedelta(days=keep_days - 2)).date().isoformat()
+        (h.data_dir / f"source-health-{old_day}.jsonl").write_text("{}\n")
+        (h.data_dir / f"source-health-{recent_day}.jsonl").write_text("{}\n")
+        h.feed("Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
+
+        await h.run(now=now)
+
+        kept = sorted(f.name for f in h.data_dir.glob("source-health-*"))
+        assert f"source-health-{old_day}.jsonl" not in kept
+        assert f"source-health-{recent_day}.jsonl" in kept
+        assert len(kept) == 2

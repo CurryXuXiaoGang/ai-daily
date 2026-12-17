@@ -38,9 +38,11 @@ from src.sections.insights.section import run_insights_section
 from src.sections.rss.section import count_events, run_rss_section
 from src.storage import (
     append_entries,
+    append_source_health,
     assemble_with_sentinels,
     cleanup_old_files,
     get_fetch_file,
+    get_health_file,
     get_notify_file,
     get_push_file,
     load_existing_links,
@@ -148,9 +150,21 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
 
     max_workers = config.get("fetch", {}).get("max_workers", 20)
     timeout = config.get("fetch", {}).get("timeout", 30)
-    entries = await fetch_all_feeds(
+    feed_results = await fetch_all_feeds(
         sources, cutoff, max_workers=max_workers, timeout=timeout
     )
+    local_now = now_utc.astimezone(get_timezone(config))
+    append_source_health(
+        get_health_file(local_now.date()),
+        local_now,
+        [
+            {"title": r.title, "ok": False, "error": r.error}
+            if r.error
+            else {"title": r.title, "ok": True, "entries": len(r.entries)}
+            for r in feed_results
+        ],
+    )
+    entries = [e for r in feed_results for e in r.entries]
     print(f"📥 抓取到 {len(entries)} 条原始消息")
 
     if not entries:
@@ -161,7 +175,6 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
             entry.get("content", ""), entry.get("link", "")
         )
 
-    local_now = now_utc.astimezone(get_timezone(config))
     fetch_file = get_fetch_file(local_now.date())
     existing_links = load_existing_links(fetch_file, threshold, now=local_now)
     new_entries = [

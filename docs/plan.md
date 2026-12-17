@@ -11,7 +11,7 @@
   - [ ] 美化排版
 - [ ] 添加更多信息源，如 TechCrunch、
 - [ ] 允许fetch链接中的内容对信息进行扩展
-- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录与沉默订阅源报告（03、04）、新增订阅源与屏蔽名单（05）未做。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
+- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录已实现（ticket 03），沉默订阅源报告（04）、新增订阅源与屏蔽名单（05）未做。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
 
 
 长期待办
@@ -76,6 +76,16 @@
 | ticket 写本地文件 | `/to-tickets` 拆出的 ticket 写到 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，`.scratch/` 加进 `.gitignore`，不入库，不发 GitHub issue；拆分与依赖顺序记在对应 spec 的"拆分与顺序"里。`/triage` 处理的 Discord 反馈与故障 issue 仍是 GitHub issue。已为 spec 002 发出的父 issue #43 与子 issue #44–#48 全部关闭（不删） | 2026-12-15 用户明确不想让 ticket 进 GitHub。ticket 只是进度状态，做完即过期，规格与验收标准已在 spec 里，做了什么留在 PR 与开发进度，再提交一份会成为第三份会漂移的副本；仓库公开，ticket 发上去人人可见，且 `ready-for-agent` 的 issue 会被外部 agent 拉到、白白在下面评论。代价：ticket 状态只在本机，换机器或清理工作区会丢，所以 spec 的"拆分与顺序"必须自己写全 5 个 ticket 与依赖；关闭 issue 可逆，删除不可逆 |
 
 ## 开发进度
+
+**2026-12-18**
+
+- ✅ 订阅源覆盖 ticket 03 订阅源健康记录：`fetch_all_feeds` 现在每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），不再只返回条目列表；`run_fetch_job` 每轮往 `news-data/source-health-YYYY-MM-DD.jsonl` 追加一行（每个订阅源：成功及窗口内条目数、失败及类别 `http_<状态码>` / `timeout` / `connect` / `other`）。格式、位置、保留期见 `docs/tech-spec.md` 的「订阅源健康记录」。沉默订阅源报告命令（04）读这个文件
+  - 非 200 响应原来是打印后返回 `None`，现在抛 `FeedHTTPError`（nitter 路径同理），由 `fetch_single_feed_async` 统一捕获并分类；类别只看异常类型、不看异常文字，记录里也不写订阅源地址（只有 `title`），因为地址里可能带令牌。标准输出的 `⚠️ 获取失败` 行保留，监控只认 `❌` 和 `Traceback`，不受影响
+  - 健康记录写在"没有条目就返回"之前，所以一轮什么都没抓到（或窗口里全是旧条目）也留下"成功、0 条"，与失败可区分
+  - `cleanup_old_files` 增加 `source-health-*.jsonl`，沿用 `filter.keep_days`；云端同步**不用改**：`state_sync` 的 `pull` / `push` 本来就处理 `news-data/` 下所有文件，用 `TestSourceHealthSync` 证明（两个先后的抓取任务各自是全新目录，靠 `pull` 取回当天已有的行再追加，S3 上最终有两行）；`pull --only-fetch`（Lightsail 反馈同步用）不会带上它，也不需要
+  - 6 个新用例里，"成功及条目数"、"失败类别且不影响其他订阅源"、"过期文件被清理"先红后绿；"不泄露异常原文和地址"、"每轮都保留、空轮也记"、"跨抓取任务经 S3 保留"写出来就绿，是守卫。做过变异检验，三个守卫各自能抓到对应的破坏：把追加改成覆盖、让 `push` 跳过非 `fetch-/push-/notify-` 文件、把异常文字拼进 `error`
+  - 5 个已有的 `test_fetcher.py` 用例和 3 个手动脚本（`tests/fetch_news.py`、`tests/fetch_nitter.py`、`tests/manual_trigger_fetch_loop_llm_error.py`）跟着新的返回类型改了
+  - 没有类型检查工具（`pyproject.toml` 里没配 mypy / pyright），靠测试覆盖
 
 **2026-12-17**
 
