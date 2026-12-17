@@ -397,7 +397,9 @@ def save_push_file(
         f.write(full_content)
 
 
-def load_existing_links(filepath: str, threshold: int = 150) -> set:
+def load_existing_links(
+    filepath: str, threshold: int = 150, now: Optional[datetime] = None
+) -> set:
     """加载文件中已有的链接（用于去重）
 
     如果当天时间已超过 threshold 分钟，则只需加载当天文件；
@@ -406,9 +408,9 @@ def load_existing_links(filepath: str, threshold: int = 150) -> set:
     Args:
         filepath: 当天的 fetch 文件路径
         threshold: 阈值（分钟），超过此时间只加载当天文件
+        now: 当前配置时区时间，默认取系统时钟
     """
-    tz = get_timezone()
-    now = datetime.now(tz)
+    now = now or datetime.now(get_timezone())
     current_minutes = now.hour * 60 + now.minute
 
     need_yesterday = current_minutes < threshold
