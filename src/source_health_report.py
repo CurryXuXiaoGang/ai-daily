@@ -9,8 +9,8 @@ def build_report(rounds_by_day: Dict[date, List[Dict]], today: date, days: int) 
     in_window: Dict[str, List[Dict]] = {}
     last_produced: Dict[str, date] = {}
     for day, rounds in rounds_by_day.items():
-        for rnd in rounds:
-            for feed in rnd["feeds"]:
+        for fetch_round in rounds:
+            for feed in fetch_round["feeds"]:
                 title = feed["title"]
                 if day in window:
                     in_window.setdefault(title, []).append(feed)
