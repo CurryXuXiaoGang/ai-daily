@@ -33,6 +33,9 @@
 | LLM 评分 | 批量 JSON | 减少 API 调用次数 |
 | 状态追踪 | 文件时间戳 | 无需外部数据库 |
 | RSS延迟防护 | fetch_lookback_minutes | 防止RSS延迟导致漏读 |
+| 回看窗口 24 小时（spec 003） | 线上 `fetch_lookback_minutes` 取 1440 并设为上限，大于 1440 启动即报错；过期判断改为逐条 | 120 分钟会丢掉日期型时间戳（`Anthropic News`）和更新有延迟的桥接订阅源（公众号本机 4 天 74 个有条目、线上 7 个）；去重只读当天和前一天的文件，1440 是不产生重复入库的上限 |
+| 即时推送新鲜度（spec 003） | 只有"抓取时刻减发布时间 ≤ `schedule.immediate_push_max_age_minutes`（默认 120）"的**热点**触发即时推送，其余进汇总推送 | 窗口拉长后迟到的热点不应被当成快讯；120 与改动前窗口一致，行为不变 |
+| 沉默订阅源可见性（spec 003） | 每轮抓取写订阅源健康记录，按需命令出报告，不自动通知 | 现在失败只打印到标准输出，要翻线上日志；自动通知会增加 Discord 噪音，证据够用即可 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
 | LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
 | 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取 key（纯文本，或配合 `llm.secretKey` 取 JSON 密钥里的指定键）；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
@@ -73,6 +76,19 @@
 | ticket 写本地文件 | `/to-tickets` 拆出的 ticket 写到 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，`.scratch/` 加进 `.gitignore`，不入库，不发 GitHub issue；拆分与依赖顺序记在对应 spec 的"拆分与顺序"里。`/triage` 处理的 Discord 反馈与故障 issue 仍是 GitHub issue。已为 spec 002 发出的父 issue #43 与子 issue #44–#48 全部关闭（不删） | 2026-12-15 用户明确不想让 ticket 进 GitHub。ticket 只是进度状态，做完即过期，规格与验收标准已在 spec 里，做了什么留在 PR 与开发进度，再提交一份会成为第三份会漂移的副本；仓库公开，ticket 发上去人人可见，且 `ready-for-agent` 的 issue 会被外部 agent 拉到、白白在下面评论。代价：ticket 状态只在本机，换机器或清理工作区会丢，所以 spec 的"拆分与顺序"必须自己写全 5 个 ticket 与依赖；关闭 issue 可逆，删除不可逆 |
 
 ## 开发进度
+
+**2026-12-17**
+
+- 📝 订阅源覆盖：经 `/grill-with-docs` 逐项确认，写成 `docs/specs/003-source-coverage.md`，**已批准**，拆成 6 个本地 ticket（`.scratch/source-coverage/issues/`，不入库）：01 抓取任务测试夹具与即时推送新鲜度、02 回看窗口（依赖 01）、03 订阅源健康记录（依赖 01）、04 沉默订阅源报告命令（依赖 03）、05 订阅源与配置数据、06 上线与验证（`ready-for-human`，依赖 01–05）；开始时 01 与 05 可并行。覆盖 TODO 里"添加更多信息源""更多信息源以及信息获取不全""判断 fetch 失败的约 10 个源是否比本机更差"；"允许 fetch 链接中的内容对信息进行扩展"明确延后，等本轮数据再定
+  - 术语表新增**回看窗口**、**沉默订阅源**，**热点**的定义改为"发布不久的才触发即时推送"
+  - 查证结果与 TODO 的说法不同：GitHub Blog 已在列表里；glasswing 是 5 月的旧例子；Anthropic 没有官方订阅地址，现靠 X 官方账号和第三方订阅；`Anthropic News` 线上 12-12 到 12-16 一条都没有，原因是它的条目发布时间只有日期而回看窗口只有 120 分钟；永久失败的订阅源是 6 个，不是笼统的"约 10 个"，另有 173 个在 48 小时内至少失败过一次（多为超时）
+  - 未证实：公众号"桥接延迟被窗口丢掉"是推断，上线一天后用有产出的公众号订阅数验证（预期从个位数涨到几十个）
+
+- ✅ 订阅源覆盖 ticket 01 抓取任务测试夹具与即时推送新鲜度（分支 `feat/hot-freshness`）：`tests/pytest/fetch_job_helpers.py` 的 `FetchJobHarness` 只替换订阅响应、评分、即时推送生成和推送平台，窗口、去重、入库、热点判定走真实代码，后面 02、03 复用；`run_fetch_job` 在选出热点后按发布时间过滤，新增 `schedule.immediate_push_max_age_minutes`（默认 120），不新鲜的热点照常入库、进汇总推送
+  - `run_fetch_job` 新增可选参数 `now`（回放脚本里同样做过），生产调用不传；日期型时间戳的用例要在固定的"现在"下才不会在 UTC 午夜后两小时内偶发失败
+  - 发布时间未知（订阅里没有 pubDate）的热点按新鲜处理，保持改动前的行为
+  - 5 个用例里，"全部不新鲜时不推送"和"配置项生效"是写出来就绿的守卫（实现一次写进了配置读取）；"发布时间未知"和"日期型"两个先红后绿
+  - 窗口仍是 120 分钟，线上行为与改动前一致
 
 **2026-12-16**
 
