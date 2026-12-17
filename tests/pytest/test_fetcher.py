@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch, AsyncMock
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from fetcher import (
+    FeedResult,
     parse_entry_time,
     fetch_single_feed_async,
     fetch_all_feeds,
@@ -86,14 +87,15 @@ class TestFetchSingleFeedAsync:
         )
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
-            entries = await fetch_single_feed_async(
+            result = await fetch_single_feed_async(
                 feed_info, cutoff, session=mock_session
             )
 
-        assert len(entries) == 1
-        assert entries[0]["title"] == "Article 1"
-        assert entries[0]["link"] == "https://example.com/1"
-        assert entries[0]["source"] == "Test Feed"
+        assert result.error is None
+        assert len(result.entries) == 1
+        assert result.entries[0]["title"] == "Article 1"
+        assert result.entries[0]["link"] == "https://example.com/1"
+        assert result.entries[0]["source"] == "Test Feed"
 
     @pytest.mark.asyncio
     async def test_fetch_http_error(self):
@@ -111,8 +113,9 @@ class TestFetchSingleFeedAsync:
             )
         )
 
-        entries = await fetch_single_feed_async(feed_info, cutoff, session=mock_session)
-        assert entries == []
+        result = await fetch_single_feed_async(feed_info, cutoff, session=mock_session)
+        assert result.entries == []
+        assert result.error == "http_404"
 
     @pytest.mark.asyncio
     async def test_fetch_timeout(self):
@@ -124,8 +127,9 @@ class TestFetchSingleFeedAsync:
         mock_session = MagicMock()
         mock_session.get = MagicMock(side_effect=aiohttp.ServerTimeoutError())
 
-        entries = await fetch_single_feed_async(feed_info, cutoff, session=mock_session)
-        assert entries == []
+        result = await fetch_single_feed_async(feed_info, cutoff, session=mock_session)
+        assert result.entries == []
+        assert result.error == "timeout"
 
     @pytest.mark.asyncio
     async def test_fetch_cutoff_filter(self):
@@ -164,16 +168,17 @@ class TestFetchAllFeeds:
         with patch(
             "fetcher.fetch_single_feed_async", new_callable=AsyncMock
         ) as mock_fetch:
-            mock_fetch.return_value = []
-            await fetch_all_feeds(feeds, cutoff, max_workers=5)
+            mock_fetch.return_value = FeedResult("Feed")
+            results = await fetch_all_feeds(feeds, cutoff, max_workers=5)
 
             assert mock_fetch.call_count == 20
+            assert len(results) == 20
 
     @pytest.mark.asyncio
     async def test_empty_feeds(self):
         cutoff = datetime(2024, 1, 1, tzinfo=timezone.utc)
-        entries = await fetch_all_feeds([], cutoff)
-        assert entries == []
+        results = await fetch_all_feeds([], cutoff)
+        assert results == []
 
     @pytest.mark.asyncio
     async def test_default_timeout(self):
@@ -183,7 +188,7 @@ class TestFetchAllFeeds:
         with patch(
             "fetcher.fetch_single_feed_async", new_callable=AsyncMock
         ) as mock_fetch:
-            mock_fetch.return_value = []
+            mock_fetch.return_value = FeedResult("Test")
 
             await mock_fetch(feed_info, cutoff, timeout=None)
 

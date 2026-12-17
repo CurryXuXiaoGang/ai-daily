@@ -104,6 +104,7 @@ flowchart LR
 - `fetch-YYYY-MM-DD.json`：当日抓取与评分结果（含 score / summary / tags / content）
 - `push-YYYY-MM-DD.md`：汇总推送内容（YAML frontmatter + Markdown 正文），同时作为下一次 push 的去重上下文
 - `notify-YYYY-MM-DD.md`：即时推送记录，作为 LLM 即时推送时的去重上下文
+- `source-health-YYYY-MM-DD.jsonl`：每轮抓取任务里每个订阅源的结果，见「订阅源健康记录」
 
 具体字段以源码 `src/storage.py` 与样例文件为准，README "数据示例" 章节给出了一份示例。
 
@@ -113,7 +114,7 @@ flowchart LR
 src/                       运行时代码
 ├── main.py                CLI 入口；定义 fetch_job / push_job / loop 的编排顺序
 ├── config.py              加载 config.json，合并 OPML + add/block，做配置校验
-├── fetcher.py             RSS 抓取；并发控制、UA 伪装、域名通配符屏蔽；nitter/xcancel 走独立的 requests+Inoreader UA 低并发池
+├── fetcher.py             RSS 抓取；并发控制、UA 伪装、域名通配符屏蔽；nitter/xcancel 走独立的 requests+Inoreader UA 低并发池；`fetch_all_feeds` 每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），单个订阅源失败不抛出
 ├── processor.py           HTML → Markdown 转换
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
@@ -223,11 +224,31 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 
 ## 数据边界与持久化
 
-- 所有持久化数据落在项目根目录的 `news-data/`：按日期分片的 `fetch-*.json` / `push-*.md` / `notify-*.md`
+- 所有持久化数据落在项目根目录的 `news-data/`：按日期分片的 `fetch-*.json` / `push-*.md` / `notify-*.md` / `source-health-*.jsonl`
 - `preferences/`:用户偏好(规则/偏好/源增删),每项一个 JSON 文件,经 PR 入库、随镜像发布;`news-data/feedback-cursor.json` 只存 Discord 消息游标(原子写),丢失等同首次启动
 - 过期文件由 fetch job 在每次执行后清理，保留窗口由 `filter.keep_days` 控制
 - 没有数据库、没有外部缓存；本地与 systemd 部署下状态完全由文件系统承载，云端部署时 `news-data/` 与反馈游标以 S3 为准（见「云端部署形态」）
 - 敏感信息（API Key、Webhook URL）只通过环境变量注入，禁止写入 `config.json` 或代码
+
+### 订阅源健康记录
+
+每轮**抓取任务**为每个**订阅源**记下结果，写进当天的 `news-data/source-health-YYYY-MM-DD.jsonl`（日期取配置时区，与当天的 `fetch-*.json` 一致）。现在失败只打到标准输出、要翻线上日志的状况由它取代，**沉默订阅源**报告（spec 003 ticket 04）读这些文件。
+
+- **一轮一行**：每轮抓取任务往文件末尾追加一行 JSON，同一天多轮都保留，不互相覆盖。
+  ```json
+  {"fetched_at": "2026-12-18T10:00:03+08:00", "feeds": [
+    {"title": "OpenAI Blog", "ok": true, "entries": 2},
+    {"title": "Quiet Blog", "ok": true, "entries": 0},
+    {"title": "Slow Blog", "ok": false, "error": "timeout"},
+    {"title": "Broken Blog", "ok": false, "error": "http_500"}
+  ]}
+  ```
+- **`entries`** 是窗口内的条目数，在和已入库条目去重**之前**数的；`ok: true, entries: 0` 是"成功但窗口内没有条目"，与失败可以区分。
+- **`error`** 只有四类：`http_<状态码>`、`timeout`、`connect`（连接失败、域名无法解析、证书错误）、`other`。类别只由异常的**类型**决定，不看异常文字。
+- **不写异常原文、响应内容和订阅源地址**：网关可能把登录地址或令牌塞进异常文字或响应里，订阅源地址里也可能带令牌，所以记录里只有订阅源名（`title`）和类别。
+- **写入时机**：`fetch_all_feeds` 返回后立即写，早于"没有条目就返回"的分支，所以一轮什么都没抓到也会留下记录。没有可用订阅源时不写。单个订阅源失败不抛出，不影响其他订阅源的条目入库和记录。
+- **保留**：与 `fetch-*.json` 同目录、同保留期（`filter.keep_days`），由 `cleanup_old_files` 一并清理（和其他数据文件一样，在每天第一轮有新条目入库、新建抓取文件时触发）。
+- **云端同步**：不需要单独配置。`state_sync` 的 `pull` / `push` 处理 `news-data/` 下所有文件（只有 `pull --only-fetch` 例外，它只下载 `fetch-*.json`，Lightsail 的反馈同步用的就是这个）；只有抓取任务写它，符合"每类文件单一写入方"。S3 的 8 天过期规则同样适用。每个 Fargate 抓取任务是全新的容器，靠任务开头的 `pull` 取回当天已有的行再追加；`tests/pytest/test_state_sync.py` 的 `TestSourceHealthSync` 用两个先后的抓取任务证明了这一点。
 
 ## 配置与约束
 

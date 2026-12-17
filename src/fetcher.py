@@ -1,6 +1,7 @@
 """RSS抓取模块"""
 
 import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -36,6 +37,42 @@ DEFAULT_HEADERS = {
     "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
 }
+
+
+class FeedHTTPError(Exception):
+    """订阅源返回了非 200 状态码"""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+def classify_error(exc: BaseException) -> str:
+    """把抓取异常归成类别：http_<状态码> / timeout / connect / other。
+
+    只看异常类型，不用异常文字：文字里可能带网关塞进去的地址或令牌，不能进健康记录。
+    """
+    if isinstance(exc, FeedHTTPError):
+        return f"http_{exc.status}"
+    # 超时类先判：aiohttp.ServerTimeoutError、requests.ConnectTimeout 同时也是连接类
+    if isinstance(exc, (asyncio.TimeoutError, requests.Timeout)):
+        return "timeout"
+    if isinstance(exc, (aiohttp.ClientConnectionError, requests.ConnectionError)):
+        return "connect"
+    return "other"
+
+
+@dataclass
+class FeedResult:
+    """单个订阅源一轮抓取的结果。
+
+    error 为 None 表示成功（entries 是窗口内的条目，可以为空）；
+    失败时是 classify_error 给出的类别。
+    """
+
+    title: str
+    entries: List[Dict] = field(default_factory=list)
+    error: Optional[str] = None
 
 
 def is_nitter_url(url: str) -> bool:
@@ -103,26 +140,21 @@ def _parse_feed_entries(content, feed_info: Dict, cutoff_time: datetime) -> List
     return entries
 
 
-async def _fetch_nitter_content(url: str, timeout: int) -> Optional[bytes]:
+async def _fetch_nitter_content(url: str, timeout: int) -> bytes:
     """nitter / xcancel 专用：requests + Inoreader UA，丢线程池避免阻塞 loop"""
 
     def _sync():
-        try:
-            r = requests.get(url, headers=NITTER_HEADERS, timeout=timeout)
-            if r.status_code != 200:
-                print(f"⚠️ HTTP {r.status_code}: {url}")
-                return None
-            return r.content
-        except Exception as e:
-            print(f"⚠️ nitter 抓取失败 {url}: {e}")
-            return None
+        r = requests.get(url, headers=NITTER_HEADERS, timeout=timeout)
+        if r.status_code != 200:
+            raise FeedHTTPError(r.status_code)
+        return r.content
 
     return await asyncio.to_thread(_sync)
 
 
 async def _fetch_aiohttp_content(
     url: str, timeout: int, session: aiohttp.ClientSession = None
-) -> Optional[str]:
+) -> str:
     """普通 RSS 源：aiohttp + 浏览器 UA"""
     client_timeout = aiohttp.ClientTimeout(total=timeout)
 
@@ -131,8 +163,7 @@ async def _fetch_aiohttp_content(
             url, headers=DEFAULT_HEADERS, timeout=client_timeout
         ) as resp:
             if resp.status != 200:
-                print(f"⚠️ HTTP {resp.status}: {url}")
-                return None
+                raise FeedHTTPError(resp.status)
             return await resp.text()
 
     async with aiohttp.ClientSession() as sess:
@@ -140,8 +171,7 @@ async def _fetch_aiohttp_content(
             url, headers=DEFAULT_HEADERS, timeout=client_timeout
         ) as resp:
             if resp.status != 200:
-                print(f"⚠️ HTTP {resp.status}: {url}")
-                return None
+                raise FeedHTTPError(resp.status)
             return await resp.text()
 
 
@@ -150,8 +180,8 @@ async def fetch_single_feed_async(
     cutoff_time: datetime,
     timeout: int = 5,
     session: aiohttp.ClientSession = None,
-) -> List[Dict]:
-    """异步获取单个源的条目"""
+) -> FeedResult:
+    """异步获取单个源的条目；失败不抛出，记在结果的 error 里"""
     try:
         if timeout is None:
             timeout = DEFAULT_FEED_TIMEOUT
@@ -163,19 +193,17 @@ async def fetch_single_feed_async(
         else:
             content = await _fetch_aiohttp_content(url, timeout, session)
 
-        if content is None:
-            return []
-
-        return _parse_feed_entries(content, feed_info, cutoff_time)
+        entries = _parse_feed_entries(content, feed_info, cutoff_time)
+        return FeedResult(feed_info["title"], entries)
     except Exception as e:
         print(f"⚠️ 获取失败 {feed_info['title']}: {e}")
-        return []
+        return FeedResult(feed_info["title"], error=classify_error(e))
 
 
 async def fetch_all_feeds(
     feeds: List[Dict], cutoff_time: datetime, max_workers: int = 10, timeout: int = None
-) -> List[Dict]:
-    """并发获取所有源的条目；nitter/xcancel 走独立的低并发池"""
+) -> List[FeedResult]:
+    """并发获取所有源，每个源一个结果；nitter/xcancel 走独立的低并发池"""
     if timeout is None:
         timeout = DEFAULT_FEED_TIMEOUT
 
@@ -203,11 +231,11 @@ async def fetch_all_feeds(
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    all_entries = []
+    feed_results = []
     for feed, result in zip(ordered_feeds, results):
         if isinstance(result, Exception):
             print(f"⚠️ 获取失败 {feed['title']}: {result}")
-        else:
-            all_entries.extend(result)
+            result = FeedResult(feed["title"], error=classify_error(result))
+        feed_results.append(result)
 
-    return all_entries
+    return feed_results

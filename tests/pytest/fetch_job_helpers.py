@@ -1,5 +1,6 @@
 """整轮抓取任务的行为测试夹具：只替换订阅响应、评分、即时推送生成和推送平台，其余是真实代码"""
 
+import json
 import sys
 from datetime import datetime
 from email.utils import format_datetime
@@ -56,9 +57,20 @@ class FetchJobHarness:
         )
         self.responses[url] = rss_xml(items)
 
+    def failing_feed(self, title, error):
+        """该订阅源的抓取抛出 error（真实抓取层会抛的异常）"""
+        url = f"https://feeds.test/{len(self.responses)}.xml"
+        self.config["sources"]["add"].append(
+            {"title": title, "xmlUrl": url, "category": "test"}
+        )
+        self.responses[url] = error
+
     async def run(self, now=None):
         async def fake_fetch(url, timeout, session=None):
-            return self.responses.get(url)
+            response = self.responses[url]
+            if isinstance(response, BaseException):
+                raise response
+            return response
 
         async def fake_score(entries, llm_config, user_preferences=""):
             scored = [
@@ -85,6 +97,17 @@ class FetchJobHarness:
             "src.main.send_to_platforms", fake_send
         ):
             await run_fetch_job(self.config, now=now)
+
+    def health_rounds(self, day=None):
+        """某天健康记录文件里每一轮的 {订阅源名: 记录}，按写入顺序"""
+        files = sorted(self.data_dir.glob("source-health-*.jsonl"))
+        if day is not None:
+            files = [f for f in files if f.stem == f"source-health-{day}"]
+        return [
+            {feed["title"]: feed for feed in json.loads(line)["feeds"]}
+            for f in files
+            for line in f.read_text(encoding="utf-8").splitlines()
+        ]
 
     def saved_by_day(self):
         return {

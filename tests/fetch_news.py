@@ -126,9 +126,10 @@ async def fetch_news():
     print(f"\n📡 开始获取...")
     max_workers = config.get("fetch", {}).get("max_workers", 10)
     timeout = config.get("fetch", {}).get("timeout", 5)
-    entries = await fetch_all_feeds(
+    feed_results = await fetch_all_feeds(
         sources, cutoff, max_workers=max_workers, timeout=timeout
     )
+    entries = [e for r in feed_results for e in r.entries]
 
     # 5. 统计结果
     print(f"\n📊 获取统计")
