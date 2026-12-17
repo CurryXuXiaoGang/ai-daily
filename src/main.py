@@ -117,7 +117,8 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
     return closest == min(today_fires)
 
 
-async def run_fetch_job(config: Dict):
+async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
+    now_utc = now or datetime.now(timezone.utc)
     print(f"\n{'=' * 50}")
     print(f"🔄 Fetch Job | {now_local().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'=' * 50}")
@@ -126,7 +127,7 @@ async def run_fetch_job(config: Dict):
     lookback = config["schedule"].get("fetch_lookback_minutes", 120)
     lookback = max(lookback, interval)
     threshold = lookback + interval
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=lookback)
+    cutoff = now_utc - timedelta(minutes=lookback)
 
     preferences = load_feedback_preferences(config)
     sources = merge_sources(config["sources"], preferences.data)
@@ -200,7 +201,20 @@ async def run_fetch_job(config: Dict):
 
     hot_threshold = config["filter"]["hot_threshold"]
     no_content_marker = config["filter"].get("no_content_marker", "[NO_NEW_CONTENT]")
-    hot_entries = select_hot_entries(scored, preferences.score_rules, hot_threshold)
+    all_hot_entries = select_hot_entries(scored, preferences.score_rules, hot_threshold)
+    max_age_minutes = config["schedule"].get("immediate_push_max_age_minutes", 120)
+    hot_entries = [
+        e
+        for e in all_hot_entries
+        if not e.get("published")
+        or now_utc - datetime.fromisoformat(e["published"])
+        <= timedelta(minutes=max_age_minutes)
+    ]
+    if len(hot_entries) < len(all_hot_entries):
+        print(
+            f"ℹ️ {len(all_hot_entries) - len(hot_entries)} 条热点发布已超过 "
+            f"{max_age_minutes} 分钟，不触发即时推送，留给汇总推送"
+        )
     if hot_entries:
         print(f"🔥 发现 {len(hot_entries)} 条热点消息，即时推送...")
 
