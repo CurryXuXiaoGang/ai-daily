@@ -314,7 +314,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟。必填，没有内置默认值（`config.json.example` 里是 60） |
-| `fetch_lookback_minutes` | number | RSS 冗余缓存时间（分钟），必须大于 `fetch_interval_minutes`，用于防止 RSS 延迟导致漏读（默认120分钟） |
+| `fetch_lookback_minutes` | number | 回看窗口（分钟）：抓取时只收发布时间在最近这么多分钟内的条目，逐条判断，一条过期不影响订阅里的其他条目；小于 `fetch_interval_minutes` 时按后者处理。默认 120，`config.json.example` 里是 1440，这样时间戳只有日期的订阅源和更新有延迟的订阅源也能被收进来，已入库的条目靠链接去重。**上限 1440**：去重只读当天和前一天的抓取文件，设得更大时抓取任务启动即报错 |
 | `immediate_push_max_age_minutes` | number | 只有发布时间距抓取不超过这么多分钟的热点才触发即时推送，更早发布的热点照常入库、进下一期汇总推送；发布时间未知的按新鲜处理（默认120分钟）。把 `fetch_lookback_minutes` 调大时，它保证迟到才抓到的旧热点不会被当成快讯 |
 | `push_cron` | array | 定时推送的 cron 表达式数组，支持多个时间点。**当天最早那次推送**自动作为「早报」触发 GitHub / Hacker News / 跨板块洞察三段；其余时段为默认 RSS digest。若只配置一条 cron,则每次推送都视为早报 |
 | `timezone_hours` | number | 时区偏移小时数（-12~14 的整数，8 = UTC+8 北京时间），用于时间显示和 `push_cron` 的解释。systemd 部署时会把它写进定时器，无需调整服务器系统时区；省略则全部跟随系统时区 |
