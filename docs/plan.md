@@ -3,7 +3,7 @@
 当前待办
 
 - [ ] 观察 Fargate 定时任务的几次运行（fetch 每 60 分钟，早报 08:00、晚报 17:00，UTC+8），确认无遗漏、无重复推送
-- [ ] 判断 fetch 失败的约 10 个源是否比本机更差（部分是源站 HTTP 500 / 域名解析失败，部分是空错误，多半超时）
+- [ ] 判断 fetch 失败的订阅源是否比本机更差：线上拉取 `news-data/` 后用 `silent-sources` 命令看（`--days` 可调），线上配置改完（spec 003 · 06）再看一轮
 - [ ] 优化提示词： 推送格式；参考链接去除非官方信息； insights 不够深度
 - [ ] 日志系统，保存到文件，push和fetch分开，
 - [ ] 早报内容格式优化：参考appso / xiaohu / ai gap
@@ -11,7 +11,7 @@
   - [ ] 美化排版
 - [ ] 添加更多信息源，如 TechCrunch、
 - [ ] 允许fetch链接中的内容对信息进行扩展
-- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录已实现（ticket 03），沉默订阅源报告（04）、新增订阅源与屏蔽名单（05）未做。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
+- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录（ticket 03）与沉默订阅源报告命令 `silent-sources`（ticket 04）已实现，新增订阅源与屏蔽名单（05）未做。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
 
 
 长期待办
@@ -36,6 +36,7 @@
 | 回看窗口 24 小时（spec 003） | 线上 `fetch_lookback_minutes` 取 1440 并设为上限，大于 1440 启动即报错；过期判断改为逐条 | 120 分钟会丢掉日期型时间戳（`Anthropic News`）和更新有延迟的桥接订阅源（公众号本机 4 天 74 个有条目、线上 7 个）；去重只读当天和前一天的文件，1440 是不产生重复入库的上限 |
 | 即时推送新鲜度（spec 003） | 只有"抓取时刻减发布时间 ≤ `schedule.immediate_push_max_age_minutes`（默认 120）"的**热点**触发即时推送，其余进汇总推送 | 窗口拉长后迟到的热点不应被当成快讯；120 与改动前窗口一致，行为不变 |
 | 沉默订阅源可见性（spec 003） | 每轮抓取写订阅源健康记录，按需命令出报告，不自动通知 | 现在失败只打印到标准输出，要翻线上日志；自动通知会增加 Discord 噪音，证据够用即可 |
+| 沉默订阅源报告口径（spec 003 · 04） | 范围是最近 N 个日历天（含今天）；一个订阅源只在它出现过的轮次里判断，每轮都 0 条才算沉默；有的轮次失败、其余成功但 0 条归"成功但没产出"；"最后一次产出"看所有还留着的记录而不是只看 N 天；报告不写失败类别 | 沉默的订阅源在 N 天内必然没产出，只看 N 天就没有日期可写；类别留在 jsonl 里，规格只要求分两组，先不加 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
 | LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
 | 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取 key（纯文本，或配合 `llm.secretKey` 取 JSON 密钥里的指定键）；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
@@ -79,6 +80,11 @@
 
 **2026-12-18**
 
+- ✅ 订阅源覆盖 ticket 04 沉默订阅源报告命令：`python -m src.main silent-sources [--days N]`（默认 3 天，`--days` 必须是正整数）读 `news-data/source-health-*.jsonl`，分"每轮都失败"和"成功但没产出"两组列出沉默订阅源，每个附最后一次产出的日期（没有则写"记录范围内没有产出过"）；记录天数少于 N 时开头写"记录只有 K 天"，一天都没有时只说无法判断，不会写成"没有沉默订阅源"。只读、只打印、退出码 0。用法与输出含义见 `docs/tech-spec.md` 的「沉默订阅源报告」，口径见上面的技术决策
+  - 读取与判定在 `src/source_health_report.py`（纯函数 `build_report`）和 `storage.load_source_health`；`cmd_silent_sources` 把它们接到 CLI。测试只在命令函数这一层（`tests/pytest/test_main_cmd_silent_sources.py`，6 个用例），用真实的 `append_source_health` 写记录，格式不会和生产端漂移
+  - "两组分开并带最后产出日期"、"全部正常明说没有"、"记录天数不足"先红后绿；`--days` 改变结果、偶尔失败不列出、只读不发送写出来就绿（逻辑在第一个用例里已经写了），是守卫。做过变异检验：让命令多发一次 `send_to_platforms`，只读用例变红（它在网络层拦 `aiohttp` / `requests`，不依赖某个内部函数名）
+  - CLI 接线（`--days` 传到命令、`--days 0` 被拒绝）没写测试，规格里约定的缝是命令函数；用临时目录里的假记录跑过真实命令验证
+  - 命令读本机 `news-data/`，看线上数据要先 `python -m src.state_sync pull`
 - ✅ 订阅源覆盖 ticket 03 订阅源健康记录：`fetch_all_feeds` 现在每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），不再只返回条目列表；`run_fetch_job` 每轮往 `news-data/source-health-YYYY-MM-DD.jsonl` 追加一行（每个订阅源：成功及窗口内条目数、失败及类别 `http_<状态码>` / `timeout` / `connect` / `other`）。格式、位置、保留期见 `docs/tech-spec.md` 的「订阅源健康记录」。沉默订阅源报告命令（04）读这个文件
   - 非 200 响应原来是打印后返回 `None`，现在抛 `FeedHTTPError`（nitter 路径同理），由 `fetch_single_feed_async` 统一捕获并分类；类别只看异常类型、不看异常文字，记录里也不写订阅源地址（只有 `title`），因为地址里可能带令牌。标准输出的 `⚠️ 获取失败` 行保留，监控只认 `❌` 和 `Traceback`，不受影响
   - 健康记录写在"没有条目就返回"之前，所以一轮什么都没抓到（或窗口里全是旧条目）也留下"成功、0 条"，与失败可区分

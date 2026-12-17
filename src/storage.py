@@ -297,6 +297,24 @@ def append_source_health(filepath: str, fetched_at: datetime, feeds: List[Dict])
         f.write(line + "\n")
 
 
+def load_source_health(data_dir: str = "news-data") -> Dict[date, List[Dict]]:
+    """读取所有健康记录文件：日期 -> 当天每一轮的记录；跳过读不出来的行（同步中断可能留下半行）"""
+    rounds_by_day: Dict[date, List[Dict]] = {}
+    for file in Path(data_dir).glob("source-health-*.jsonl"):
+        try:
+            day = date.fromisoformat(file.stem.removeprefix("source-health-"))
+        except ValueError:
+            continue
+        rounds = []
+        for line in file.read_text(encoding="utf-8").splitlines():
+            try:
+                rounds.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        rounds_by_day[day] = rounds
+    return rounds_by_day
+
+
 def format_entry(entry: Dict) -> str:
     """格式化单条条目为Markdown字符串"""
     tags = entry.get("tags", [])
