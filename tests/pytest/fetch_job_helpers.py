@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from src.main import run_fetch_job
-from src.storage import get_fetch_file, read_entries
+from src.storage import read_entries
 
 EMPTY_OPML = '<?xml version="1.0"?><opml version="2.0"><body></body></opml>'
 DEFAULT_SCORE = 50
@@ -43,6 +43,7 @@ class FetchJobHarness:
         opml.write_text(EMPTY_OPML, encoding="utf-8")
         config["sources"] = {"base_opml": str(opml), "add": [], "block": []}
         self.config = config
+        self.data_dir = tmp_path / "news-data"
         self.responses = {}
         self.scores = {}
         self.immediate_push_inputs = []
@@ -85,5 +86,11 @@ class FetchJobHarness:
         ):
             await run_fetch_job(self.config, now=now)
 
+    def saved_by_day(self):
+        return {
+            f.stem.removeprefix("fetch-"): [e["title"] for e in read_entries(str(f))]
+            for f in sorted(self.data_dir.glob("fetch-*.json"))
+        }
+
     def saved_titles(self):
-        return [e["title"] for e in read_entries(get_fetch_file())]
+        return [t for titles in self.saved_by_day().values() for t in titles]

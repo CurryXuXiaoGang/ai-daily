@@ -117,15 +117,24 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
     return closest == min(today_fires)
 
 
+MAX_FETCH_LOOKBACK_MINUTES = 1440
+
+
 async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
     now_utc = now or datetime.now(timezone.utc)
+    configured_lookback = config["schedule"].get("fetch_lookback_minutes", 120)
+    if configured_lookback > MAX_FETCH_LOOKBACK_MINUTES:
+        raise ValueError(
+            f"schedule.fetch_lookback_minutes={configured_lookback} 超过上限 "
+            f"{MAX_FETCH_LOOKBACK_MINUTES}：去重只读当天和前一天的抓取文件，"
+            "窗口更长会让已入库的条目被重复入库、重复推送"
+        )
     print(f"\n{'=' * 50}")
     print(f"🔄 Fetch Job | {now_local().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'=' * 50}")
 
     interval = config["schedule"]["fetch_interval_minutes"]
-    lookback = config["schedule"].get("fetch_lookback_minutes", 120)
-    lookback = max(lookback, interval)
+    lookback = max(configured_lookback, interval)
     threshold = lookback + interval
     cutoff = now_utc - timedelta(minutes=lookback)
 
@@ -152,8 +161,9 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
             entry.get("content", ""), entry.get("link", "")
         )
 
-    fetch_file = get_fetch_file()
-    existing_links = load_existing_links(fetch_file, threshold)
+    local_now = now_utc.astimezone(get_timezone(config))
+    fetch_file = get_fetch_file(local_now.date())
+    existing_links = load_existing_links(fetch_file, threshold, now=local_now)
     new_entries = [
         e for e in entries if e.get("link") and e["link"] not in existing_links
     ]
