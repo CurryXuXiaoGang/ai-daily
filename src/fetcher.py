@@ -48,10 +48,7 @@ class FeedHTTPError(Exception):
 
 
 def classify_error(exc: BaseException) -> str:
-    """把抓取异常归成类别：http_<状态码> / timeout / connect / other。
-
-    只看异常类型，不用异常文字：文字里可能带网关塞进去的地址或令牌，不能进健康记录。
-    """
+    """异常归类（http_<状态码> / timeout / connect / other），只看类型不看文字：文字里可能带令牌"""
     if isinstance(exc, FeedHTTPError):
         return f"http_{exc.status}"
     # 超时类先判：aiohttp.ServerTimeoutError、requests.ConnectTimeout 同时也是连接类
@@ -64,11 +61,7 @@ def classify_error(exc: BaseException) -> str:
 
 @dataclass
 class FeedResult:
-    """单个订阅源一轮抓取的结果。
-
-    error 为 None 表示成功（entries 是窗口内的条目，可以为空）；
-    失败时是 classify_error 给出的类别。
-    """
+    """单个订阅源一轮的抓取结果：error 为 None 即成功（entries 可为空），否则是失败类别"""
 
     title: str
     entries: List[Dict] = field(default_factory=list)
@@ -181,7 +174,7 @@ async def fetch_single_feed_async(
     timeout: int = 5,
     session: aiohttp.ClientSession = None,
 ) -> FeedResult:
-    """异步获取单个源的条目；失败不抛出，记在结果的 error 里"""
+    """异步获取单个订阅源的条目；失败不抛出，记在结果的 error 里"""
     try:
         if timeout is None:
             timeout = DEFAULT_FEED_TIMEOUT
@@ -203,7 +196,7 @@ async def fetch_single_feed_async(
 async def fetch_all_feeds(
     feeds: List[Dict], cutoff_time: datetime, max_workers: int = 10, timeout: int = None
 ) -> List[FeedResult]:
-    """并发获取所有源，每个源一个结果；nitter/xcancel 走独立的低并发池"""
+    """并发获取所有订阅源，每个订阅源一个结果；nitter/xcancel 走独立的低并发池"""
     if timeout is None:
         timeout = DEFAULT_FEED_TIMEOUT
 
