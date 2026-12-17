@@ -194,6 +194,7 @@ uv run python -m src.main push     # 单次推送后退出（systemd timer 调�
 uv run python -m src.main loop     # 长跑模式（本地开发/调试用）
 uv run python -m src.main github       # 单跑 GitHub Trending 板块,打印不推送
 uv run python -m src.main hackernews   # 单跑 Hacker News 板块,打印不推送
+uv run python -m src.main silent-sources [--days N]   # 列出最近 N 天（默认 3）一直没产出条目的订阅源，只读只打印
 ```
 
 首次运行会自动创建 `news-data/` 目录并开始抓取数据。

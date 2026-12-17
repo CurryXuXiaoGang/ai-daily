@@ -36,6 +36,7 @@ from src.sections.github.section import run_github_section
 from src.sections.hackernews.section import run_hackernews_section
 from src.sections.insights.section import run_insights_section
 from src.sections.rss.section import count_events, run_rss_section
+from src.source_health_report import build_report
 from src.storage import (
     append_entries,
     append_source_health,
@@ -46,6 +47,7 @@ from src.storage import (
     get_notify_file,
     get_push_file,
     load_existing_links,
+    load_source_health,
     load_recent_notify_content,
     load_recent_push_content,
     save_notify_file,
@@ -587,6 +589,15 @@ async def cmd_feedback(config: Dict) -> int:
         return 1
 
 
+async def cmd_silent_sources(
+    config: Dict, days: int = 3, now: Optional[datetime] = None
+) -> int:
+    """读健康记录，打印最近 N 天每轮都没产出条目的订阅源（只读，不推送不通知）"""
+    today = (now or now_local(config)).astimezone(get_timezone(config)).date()
+    print(build_report(load_source_health(), today, days))
+    return 0
+
+
 async def cmd_loop(config: Dict) -> int:
     """长跑模式（本地开发/调试用）"""
     print("🔍 检查 LLM 接口可用性...")
@@ -682,7 +693,20 @@ def _parse_args() -> argparse.Namespace:
     sub.add_parser("github", help="单独跑一次 GitHub Trending 板块（仅打印,不推送）")
     sub.add_parser("hackernews", help="单独跑一次 Hacker News 板块（仅打印,不推送）")
     sub.add_parser("feedback", help="常驻监听 Discord 回复，调整订阅源与评分偏好")
+    silent = sub.add_parser(
+        "silent-sources", help="读健康记录，列出沉默订阅源（只读，仅打印）"
+    )
+    silent.add_argument(
+        "--days", type=_positive_int, default=3, help="看最近几天，默认 3"
+    )
     return parser.parse_args()
+
+
+def _positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("天数必须是正整数")
+    return n
 
 
 def main() -> int:
@@ -705,6 +729,7 @@ def main() -> int:
         "github": cmd_github,
         "hackernews": cmd_hackernews,
         "feedback": cmd_feedback,
+        "silent-sources": lambda cfg: cmd_silent_sources(cfg, args.days),
     }
     return asyncio.run(handlers[args.command](config))
 
