@@ -1,7 +1,7 @@
 """S3 状态同步：news-data 与反馈游标。
 
 仅当环境变量 STATE_BUCKET 存在时启用；未设置时所有入口都是 no-op，保持纯本地行为。
-同步只增不删：每类文件只有一个写入方（fetch 写 fetch-/notify-，push 写 push-），
+同步只增不删：每类文件只有一个写入方（fetch 写 fetch-/notify-/source-health-，push 写 push-），
 旧文件由桶的生命周期规则过期。按内容 MD5 与 S3 的 ETag 比较，不依赖修改时间。
 """
 

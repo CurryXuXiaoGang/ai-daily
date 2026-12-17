@@ -24,6 +24,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.config import load_config
+from src.fetcher import FeedResult
 from src.main import fetch_loop, run_fetch_job, run_push_job
 
 MOCK_FETCH_ENTRIES = [
@@ -102,7 +103,7 @@ async def _trigger_score_error(config):
     fetch_file = tmp_dir / "manual-fetch-loop-error.json"
 
     async def fake_fetch_all_feeds(*args, **kwargs):
-        return MOCK_FETCH_ENTRIES
+        return [FeedResult("Mock Feed", MOCK_FETCH_ENTRIES)]
 
     async def fake_sleep(seconds: float):
         if seconds <= 0:
@@ -129,7 +130,9 @@ async def _trigger_immediate_push_error(config):
     fetch_file = tmp_dir / "manual-immediate-push-error.json"
 
     async def fake_fetch_all_feeds(*args, **kwargs):
-        return [dict(entry) for entry in MOCK_HOT_SCORED_ENTRIES]
+        return [
+            FeedResult("Mock Feed", [dict(entry) for entry in MOCK_HOT_SCORED_ENTRIES])
+        ]
 
     with (
         patch(

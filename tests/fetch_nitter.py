@@ -28,7 +28,7 @@ async def main():
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     print(f"📥 抓取 {len(FEEDS)} 个 nitter 源（cutoff={cutoff.isoformat()}）...")
 
-    entries = await fetch_all_feeds(FEEDS, cutoff)
+    entries = [e for r in await fetch_all_feeds(FEEDS, cutoff) for e in r.entries]
 
     print(f"📋 拿到 {len(entries)} 条")
     for e in entries[:10]:
