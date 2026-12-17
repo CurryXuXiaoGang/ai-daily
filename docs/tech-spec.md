@@ -79,7 +79,9 @@ flowchart LR
     subgraph Fetch ["🔄 fetch job (周期触发)"]
         F1[抓取 RSS] --> F2[HTML→Markdown] --> F3[LLM 批量评分]
         F3 --> HOT{score ≥ hot_threshold?}
-        HOT -->|是| IP[即时推送 + notify-*.md]
+        HOT -->|是| FRESH{发布不久?}
+        FRESH -->|是| IP[即时推送 + notify-*.md]
+        FRESH -->|否，留给汇总推送| DB
     end
 
     subgraph Push ["📅 push job (cron 触发)"]
@@ -237,6 +239,7 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 |------|------|
 | `fetch_interval_minutes` | systemd 部署下用 `OnUnitActiveSec` 实现，从上次任务**完成**开始计时（非日历对齐） |
 | `fetch_lookback_minutes` | 必须大于 `fetch_interval_minutes`，用作 RSS 延迟的冗余窗口，依赖 link 去重防止重复入库 |
+| `immediate_push_max_age_minutes` | 默认 120。抓取任务选出**热点**后，只有"抓取时刻减发布时间不超过该值"的才进即时推送，其余照常评分入库、由汇总推送按 `fetched_at` 选中；发布时间未知（订阅里没有时间）的按新鲜处理；时间戳只有日期的条目按其午夜时间计算，不会满足。本轮没有新鲜的热点时不生成也不发送即时推送，日志里会打印被跳过的条数 |
 | `push_cron` | systemd 部署下**只支持 minute/hour 字段**，其他位必须为 `*`；不支持范围、列表、`*/N`。`loop` 模式下走 croniter，支持完整语法 |
 | `timezone_hours` | -12~14 的整数小时偏移；用于显示和 cron 计算。systemd 部署下 `push_cron` 的 `OnCalendar` 会带上同一时区（见下文），不依赖服务器系统时区；省略则应用与 systemd 都跟随系统时区 |
 
