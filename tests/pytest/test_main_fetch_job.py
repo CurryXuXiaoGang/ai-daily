@@ -33,7 +33,7 @@ class TestImmediatePushFreshness:
         )
         h.scores = {"fresh news": 90, "stale news": 90}
 
-        await h.run()
+        await h.run(now=now)
 
         assert h.immediate_push_inputs == [["fresh news"]]
         assert set(h.saved_titles()) == {"fresh news", "stale news"}
@@ -47,7 +47,7 @@ class TestImmediatePushFreshness:
         h.feed("Anthropic", [("stale news", "https://a.test/2", now - timedelta(hours=5))])
         h.scores = {"stale news": 95}
 
-        await h.run()
+        await h.run(now=now)
 
         assert h.immediate_push_inputs == []
         assert h.platform_sends == []
@@ -64,7 +64,7 @@ class TestImmediatePushFreshness:
         h.feed("Anthropic", [("five hours old", "https://a.test/2", now - timedelta(hours=5))])
         h.scores = {"five hours old": 90}
 
-        await h.run()
+        await h.run(now=now)
 
         assert h.immediate_push_inputs == [["five hours old"]]
 

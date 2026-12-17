@@ -1,9 +1,4 @@
-"""整轮抓取任务的行为测试夹具。
-
-只替换边界：订阅响应、评分、即时推送的生成、推送平台。订阅解析、回看窗口、
-去重、入库、热点判定都是真实代码。测试通过夹具观察"存了什么、推了什么"，
-不断言内部函数的调用。
-"""
+"""整轮抓取任务的行为测试夹具：只替换订阅响应、评分、即时推送生成和推送平台，其余是真实代码"""
 
 import sys
 from datetime import datetime
@@ -22,7 +17,7 @@ DEFAULT_SCORE = 50
 
 
 def rss_xml(items):
-    """items: [(title, link, published)]，published 是 datetime、原样写入 pubDate 的字符串，或 None（不写 pubDate）"""
+    """published 为 datetime、原样写入 pubDate 的字符串，或 None（不写 pubDate）"""
     parts = []
     for title, link, published in items:
         if published is None:
@@ -88,7 +83,7 @@ class FetchJobHarness:
         ), patch("src.main.generate_immediate_push", fake_immediate_push), patch(
             "src.main.send_to_platforms", fake_send
         ):
-            await run_fetch_job(self.config, **({"now": now} if now else {}))
+            await run_fetch_job(self.config, now=now)
 
     def saved_titles(self):
         return [e["title"] for e in read_entries(get_fetch_file())]

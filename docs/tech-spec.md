@@ -79,7 +79,9 @@ flowchart LR
     subgraph Fetch ["🔄 fetch job (周期触发)"]
         F1[抓取 RSS] --> F2[HTML→Markdown] --> F3[LLM 批量评分]
         F3 --> HOT{score ≥ hot_threshold?}
-        HOT -->|是| IP[即时推送 + notify-*.md]
+        HOT -->|是| FRESH{发布不久?}
+        FRESH -->|是| IP[即时推送 + notify-*.md]
+        FRESH -->|否，留给汇总推送| DB
     end
 
     subgraph Push ["📅 push job (cron 触发)"]
