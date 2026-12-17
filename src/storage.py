@@ -17,6 +17,13 @@ def get_fetch_file(d: date = None, data_dir: str = "news-data") -> str:
     return f"{data_dir}/fetch-{d.isoformat()}.json"
 
 
+def get_health_file(d: date = None, data_dir: str = "news-data") -> str:
+    """获取订阅源健康记录文件路径 (使用配置时区)"""
+    if d is None:
+        d = datetime.now(get_timezone()).date()
+    return f"{data_dir}/source-health-{d.isoformat()}.jsonl"
+
+
 def get_push_file(push_time: datetime = None, data_dir: str = "news-data") -> str:
     """生成push文件路径"""
     if push_time is None:
@@ -279,6 +286,17 @@ def append_entries(filepath: str, new_entries: List[Dict], meta: Dict = None):
     return len(new_entries)
 
 
+def append_source_health(filepath: str, fetched_at: datetime, feeds: List[Dict]):
+    """追加一轮抓取的订阅源结果（一行 JSON）；只记类别，不记异常原文和响应内容"""
+    path = Path(filepath)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(
+        {"fetched_at": fetched_at.isoformat(), "feeds": feeds}, ensure_ascii=False
+    )
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
 def format_entry(entry: Dict) -> str:
     """格式化单条条目为Markdown字符串"""
     tags = entry.get("tags", [])
@@ -446,13 +464,21 @@ def cleanup_old_files(days: int = 7, data_dir: str = "news-data"):
     cutoff = datetime.now() - timedelta(days=days)
     deleted_count = 0
 
-    for pattern in ["fetch-*.json", "fetch-*.md", "push-*.md", "notify-*.md"]:
+    for pattern in [
+        "fetch-*.json",
+        "fetch-*.md",
+        "push-*.md",
+        "notify-*.md",
+        "source-health-*.jsonl",
+    ]:
         for file in data_path.glob(pattern):
             try:
                 date_str = (
                     file.name.replace("fetch-", "")
                     .replace("push-", "")
                     .replace("notify-", "")
+                    .replace("source-health-", "")
+                    .replace(".jsonl", "")
                     .replace(".json", "")
                     .replace(".md", "")
                 )

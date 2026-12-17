@@ -276,3 +276,32 @@ class TestCli:
         monkeypatch.setattr(state_sync, "_client", lambda **kw: s3)
         assert state_sync.main(["restore-cursor"]) == 0
         assert (tmp_path / "state" / "cur.json").read_bytes() == b'{"last_msg_id": "9"}'
+
+
+class TestSourceHealthSync:
+    @pytest.mark.asyncio
+    async def test_health_records_survive_across_fetch_tasks_through_s3(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        import copy
+        from datetime import datetime, timedelta, timezone
+
+        from tests.pytest.fetch_job_helpers import FetchJobHarness
+
+        s3 = FakeS3()
+        now = datetime.now(timezone.utc)
+        sample_config["schedule"]["fetch_interval_minutes"] = 60
+
+        # 每个抓取任务是一个全新的容器：拉状态 → 跑一轮 → 回传
+        for task, run_at in enumerate([now, now + timedelta(minutes=10)]):
+            workdir = tmp_path / f"task{task}"
+            workdir.mkdir()
+            h = FetchJobHarness(workdir, monkeypatch, copy.deepcopy(sample_config))
+            h.feed("Blog", [(f"news {task}", f"https://a.test/{task}", now - timedelta(hours=1))])
+            state_sync.pull(BUCKET, "news-data/", h.data_dir, client=s3)
+            await h.run(now=run_at)
+            state_sync.push(BUCKET, "news-data/", h.data_dir, client=s3)
+
+        [key] = [k for k in s3.objects if "source-health-" in k]
+        rounds = [json.loads(line) for line in s3.objects[key].decode().splitlines()]
+        assert [r["feeds"][0]["entries"] for r in rounds] == [1, 1]
