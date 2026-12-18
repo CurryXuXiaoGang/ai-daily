@@ -9,9 +9,9 @@
 - [ ] 早报内容格式优化：参考appso / xiaohu / ai gap
   - [ ] 优先级顺序
   - [ ] 美化排版
-- [ ] 添加更多信息源，如 TechCrunch、
+- [ ] 添加更多信息源：`TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering` 已写进示例配置（spec 003 · 05），线上配置改完（06）才生效
 - [ ] 允许fetch链接中的内容对信息进行扩展
-- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录（ticket 03）与沉默订阅源报告命令 `silent-sources`（ticket 04）已实现，新增订阅源与屏蔽名单（05）未做。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
+- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录（ticket 03）与沉默订阅源报告命令 `silent-sources`（ticket 04）已实现，新增订阅源、6 个屏蔽项、超时 20 秒与白名单（05）已写进示例配置，**线上配置都待 06**。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
 
 
 长期待办
@@ -37,6 +37,7 @@
 | 即时推送新鲜度（spec 003） | 只有"抓取时刻减发布时间 ≤ `schedule.immediate_push_max_age_minutes`（默认 120）"的**热点**触发即时推送，其余进汇总推送 | 窗口拉长后迟到的热点不应被当成快讯；120 与改动前窗口一致，行为不变 |
 | 沉默订阅源可见性（spec 003） | 每轮抓取写订阅源健康记录，按需命令出报告，不自动通知 | 现在失败只打印到标准输出，要翻线上日志；自动通知会增加 Discord 噪音，证据够用即可 |
 | 沉默订阅源报告口径（spec 003 · 04） | 范围是最近 N 个日历天（含今天）；一个订阅源只在它出现过的轮次里判断，每轮都 0 条才算沉默；有的轮次失败、其余成功但 0 条归"成功但没产出"；"最后一次产出"看所有还留着的记录而不是只看 N 天；报告不写失败类别 | 沉默的订阅源在 N 天内必然没产出，只看 N 天就没有日期可写；类别留在 jsonl 里，规格只要求分两组，先不加 |
+| 订阅源增删与超时（spec 003 · 05） | 示例配置 `sources.add` 新增 `TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering`；`sources.block` 屏蔽 6 个永久失败的订阅源（按 `xmlUrl`，值取自 OPML）；`fetch.timeout` 10 → 20。白名单收 `Anthropic Research`、`Anthropic Engineering`，不收 `TechCrunch AI`（媒体）。保留 `Anthropic News`，不加社区的 News 订阅。只改示例配置，线上配置等 06 | 数据上 `Anthropic News` 的条目只有日期型时间戳，Anthropic 又没有官方订阅地址，社区订阅是能拿到 anthropic.com 原文链接的唯一办法；6 个订阅源每轮都失败，只会占抓取名额并产生警告；10 秒让慢但可用的订阅源每轮超时。社区订阅依赖第三方爬虫、可能静默过期，靠沉默订阅源报告兜底 |
 | LLM异常通知 | 调用方统一上报 | 避免批次级刷屏，同时保留关键异常通知 |
 | LLM provider 与凭证 | `llm.provider` 必填且仅支持 `deepseek` / `claude`（均走 OpenAI 兼容接口）；`llm.sso=true` 时每次调用前执行 `llm.apiKeyCommand` 取 token，否则读 `apiKeyName` 环境变量 | 本地用 claude、AWS 部署用 deepseek（API key）；token 会过期，所以不缓存、刷新交给命令本身；命令与网关地址属于本机配置，只写在已 gitignore 的 `config.json`，不进仓库与文档 |
 | 生产环境 LLM 密钥 | `llm.secretId` 配置后从 AWS Secrets Manager 取 key（纯文本，或配合 `llm.secretKey` 取 JSON 密钥里的指定键）；优先级 `sso` > `secretId` > 环境变量；本地不配 `secretId`，仍读 `.env` | AWS 部署不把 LLM key 放在服务器文件里；"本地还是 AWS"只由各环境自己的 `config.json` 有无 `secretId` 决定，不引入自动探测；进程内缓存（fetch/push 为一次性进程，轮换后下次自然生效）；仅迁移 LLM key，webhook / GitHub token 仍在 `.env` |
@@ -80,6 +81,12 @@
 
 **2026-12-18**
 
+- ✅ 订阅源覆盖 ticket 05 订阅源与配置数据：`config.json.example` 新增三个订阅源、屏蔽 6 个永久失败的订阅源、`fetch.timeout` 改 20；白名单加入 `Anthropic Research`、`Anthropic Engineering`。**线上配置没改**，要等 06（代码先部署、配置后改）
+  - 新订阅源地址：`TechCrunch AI` 用 `https://techcrunch.com/category/artificial-intelligence/feed/`（本机 HTTP 200，`application/rss+xml`）；两个 Anthropic 订阅用 [Olshansk/rss-feeds](https://github.com/Olshansk/rss-feeds) 的 `feeds/feed_anthropic_research.xml`、`feed_anthropic_engineering.xml`（README 里列的就是这两个文件）。本机访问 `raw.githubusercontent.com` 证书校验失败，所以内容是用 `gh api` 取的；线上能不能直连要看 06 之后的健康记录
+  - **条目链接核对（抽样即全量，因为条目数不多）**：Research 215 条、Engineering 30 条，所有条目的链接主机只有 `www.anthropic.com` 和 `institute.anthropic.com`，都在 anthropic.com 下，所以两个都进了白名单。两个订阅的 `pubDate` 都是当天 `00:00:00 +0000`（日期型时间戳），与 `Anthropic News` 一样靠 24 小时回看窗口收进来，不会触发即时推送。另外 Engineering 里有几条链接是 `/research/...` 路径（如 `migrating-api-to-rust`），是 Anthropic 官网自己的归类，不影响一手判断
+  - 6 个屏蔽项的 `xmlUrl` 是用脚本从 `resources/rss.opml` 里读出来再写进配置的，不是手抄；每个标题在 OPML 里都只出现一次。测试 `TestShippedSources`（`tests/pytest/test_first_party.py`）合并真实的示例配置与 OPML，断言三个新订阅源在、6 个被屏蔽的不在；做过变异检验：把 `antirez` 的屏蔽地址改错一个字符，测试失败。白名单的"每个名字都是已知订阅源""没有重复"沿用原有用例，新增一条断言两个 Anthropic 订阅在名单里、`TechCrunch AI` 不在
+  - 白名单里原有的 `Hugging Face`（公众号）现在对应一个被屏蔽的订阅源，没有删：它与 `Google Developers Blog`、`Microsoft for Developers`、`ElevenLabs Blog` 一样，是名单里已有的"对应被屏蔽订阅源"的先例，留着无害，取消屏蔽时自然生效；`Hugging Face Blog` 与 `Hugging Face(@huggingface)` 仍在抓取
+  - `fetch.timeout` 示例值没有单独写测试：它是个配置常量，断言它等于 20 只是把同一个字面量抄一遍；`docs/tech-spec.md` 新增「fetch 与订阅源」一节记录取值与理由，`README.md` 的字段说明同步
 - ✅ 订阅源覆盖 ticket 04 沉默订阅源报告命令：`python -m src.main silent-sources [--days N]`（默认 3 天，`--days` 必须是正整数）读 `news-data/source-health-*.jsonl`，分"每轮都失败"和"成功但没产出"两组列出沉默订阅源，每个附最后一次产出的日期（没有则写"记录范围内没有产出过"）；记录天数少于 N 时开头写"记录只有 K 天"，一天都没有时只说无法判断，不会写成"没有沉默订阅源"。只读、只打印、退出码 0。用法与输出含义见 `docs/tech-spec.md` 的「沉默订阅源报告」，口径见上面的技术决策
   - 读取与判定在 `src/source_health_report.py`（纯函数 `build_report`）和 `storage.load_source_health`；`cmd_silent_sources` 把它们接到 CLI。测试只在命令函数这一层（`tests/pytest/test_main_cmd_silent_sources.py`，6 个用例），用真实的 `append_source_health` 写记录，格式不会和生产端漂移
   - "两组分开并带最后产出日期"、"全部正常明说没有"、"记录天数不足"先红后绿；`--days` 改变结果、偶尔失败不列出、只读不发送写出来就绿（逻辑在第一个用例里已经写了），是守卫。做过变异检验：让命令多发一次 `send_to_platforms`，只读用例变红（它在网络层拦 `aiohttp` / `requests`，不依赖某个内部函数名）

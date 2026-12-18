@@ -335,7 +335,7 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `max_workers` | number | 最大并发数，同时抓取的 RSS 源数量 |
-| `timeout` | number | 单个请求超时时间，单位秒 |
+| `timeout` | number | 单个请求超时时间，单位秒。示例配置 20；10 秒会让响应慢的订阅源（如 `Microsoft Azure Blog`）每轮超时失败 |
 
 ### llm —— 大语言模型配置
 

@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+from src.config import merge_sources, parse_opml
 from src.first_party import (
     DEFAULT_FIRST_PARTY_FILE,
     load_first_party_sources,
@@ -35,6 +36,11 @@ class TestShippedWhitelist:
         unknown = sorted(names - known_source_titles())
         assert unknown == []
 
+    def test_anthropic_community_feeds_are_first_party_but_techcrunch_is_not(self):
+        names = load_first_party_sources(str(ROOT / DEFAULT_FIRST_PARTY_FILE))
+        assert {"Anthropic Research", "Anthropic Engineering"} <= names
+        assert "TechCrunch AI" not in names
+
     def test_no_name_listed_twice(self):
         lines = [
             line.strip()
@@ -42,6 +48,38 @@ class TestShippedWhitelist:
             if line.strip() and not line.strip().startswith("#")
         ]
         assert len(lines) == len(set(lines))
+
+
+class TestShippedSources:
+    """示例配置与 OPML 合并后的订阅源列表（spec 003 · 05）"""
+
+    @staticmethod
+    def merged_titles() -> set:
+        example = json.loads((ROOT / "config.json.example").read_text(encoding="utf-8"))
+        sources = dict(example["sources"], base_opml=str(ROOT / "resources/rss.opml"))
+        return {s["title"] for s in merge_sources(sources)}
+
+    def test_new_sources_are_present(self):
+        merged = self.merged_titles()
+        for title in ("TechCrunch AI", "Anthropic Research", "Anthropic Engineering"):
+            assert title in merged
+
+    def test_permanently_failing_sources_are_blocked(self):
+        blocked = [
+            "TIANYU2FM — 对谈未知领域",
+            "antirez",
+            "Bay的设计奥德赛",
+            "Hugging Face",
+            "yikai 的摸鱼笔记",
+            "开源服务指南",
+        ]
+        in_opml = {f["title"] for f in parse_opml(str(ROOT / "resources/rss.opml"))}
+        assert [t for t in blocked if t not in in_opml] == [], "OPML 里没有这个订阅源，测试没有意义"
+        merged = self.merged_titles()
+        assert [t for t in blocked if t in merged] == []
+
+    def test_community_anthropic_news_feed_is_kept(self):
+        assert "Anthropic News" in self.merged_titles()
 
 
 class TestLoadFirstPartySources:
