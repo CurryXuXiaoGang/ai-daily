@@ -198,6 +198,8 @@ leerob
 OpenAI News
 Chrome for Developers
 Cloudflare Developers
+Anthropic Research
+Anthropic Engineering
 
 # 待确认（默认不生效，确认后去掉行首的 # 即收录）
 # Y Combinator

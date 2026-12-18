@@ -45,7 +45,7 @@
     },
     "fetch": {
         "max_workers": 10,
-        "timeout": 10
+        "timeout": 20
     },
     "llm": {
         "provider": "deepseek",
@@ -116,6 +116,21 @@
                 "title": "Infoq",
                 "xmlUrl": "https://feed.infoq.com/",
                 "category": "News"
+            },
+            {
+                "title": "TechCrunch AI",
+                "xmlUrl": "https://techcrunch.com/category/artificial-intelligence/feed/",
+                "category": "News"
+            },
+            {
+                "title": "Anthropic Research",
+                "xmlUrl": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml",
+                "category": "AI"
+            },
+            {
+                "title": "Anthropic Engineering",
+                "xmlUrl": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml",
+                "category": "AI"
             }
         ],
         "block": [
@@ -134,6 +149,30 @@
             {
                 "title": "Infoq(en)",
                 "xmlUrl": "http://www.infoq.com/rss/rss.action"
+            },
+            {
+                "title": "TIANYU2FM — 对谈未知领域",
+                "xmlUrl": "https://rsshub.xiaowuaiblog.com/xiaoyuzhou/podcast/5f22729f9504bbdb77253e46"
+            },
+            {
+                "title": "antirez",
+                "xmlUrl": "http://antirez.com/rss"
+            },
+            {
+                "title": "Bay的设计奥德赛",
+                "xmlUrl": "https://wechat2rss.bestblogs.dev/feed/7515eedf3f994a6b23ebda2313a4b6bc7532f536.xml"
+            },
+            {
+                "title": "Hugging Face",
+                "xmlUrl": "https://wechat2rss.bestblogs.dev/feed/8b68fdb4f24ab2287100988a8cec36363fec4214.xml"
+            },
+            {
+                "title": "yikai 的摸鱼笔记",
+                "xmlUrl": "https://wechat2rss.bestblogs.dev/feed/13492cb50df57702cdc0dfa71467cd03f9dd69be.xml"
+            },
+            {
+                "title": "开源服务指南",
+                "xmlUrl": "https://wechat2rss.bestblogs.dev/feed/c125f09ef36fd6b6cb092c409e69a5bcc867d378.xml"
             }
         ],
         "block_domains": ["*.substack.com", "*.youtube.com"]
