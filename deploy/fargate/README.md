@@ -151,6 +151,17 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
 ## 三、日常运维
 
+- **上传任何线上配置之前先校验并留备份**：S3 桶没开版本控制，覆盖后找不回旧版本；传上去的配置有错，之后每一轮 fetch、push 都会失败。在仓库根目录（`base_opml` 是相对路径）：
+
+  ```bash
+  aws s3 cp s3://<StateBucketName>/config/config.json /tmp/config.before.json   # 备份，回滚就是传回去
+  # 改 config.aws.json 后
+  uv run --frozen python scripts/check_config.py config.aws.json
+  aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json
+  aws s3 cp s3://<StateBucketName>/config/config.json - | cmp - config.aws.json   # 回读，无输出即一致
+  ```
+
+  `check_config.py` 查的是：文件是合法 JSON 且含 `schedule`、`sources`、`schedule.fetch_lookback_minutes` 不超过 1440、`sources.base_opml` 找得到、`schedule` 能渲染成部署用的调度、订阅源能合并。LLM 密钥、S3 权限不在检查范围内。改完确认生效，见下面的"确认最近一轮抓取"。
 - **改调度**（`schedule`）：更新 `config.aws.json`，重新上传到 S3：`aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json`，再 `gh workflow run deploy-fargate`（调度由部署时渲染，改了必须重新部署）。
 - **改其他配置**：同上更新 S3 对象；Fargate 下一次任务自动拉取生效；Lightsail 上重新拉取并重启：
 
@@ -164,6 +175,7 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
 - **轮换 LLM 密钥**：在 `common_secret` 中更新 `deepseekapikey` 的值，下一次任务自动用上。
 - **轮换 Discord 凭据**：在 `common_secret` 中更新 `aidaily_discord_webhook_url` 或 `aidaily_discord_bot_token`，重新拉取配置并重启。
+- **确认最近一轮抓取**（部署或改配置之后）：`uv run --frozen python scripts/last_fetch_round.py`（可加 `--region`、`--scan N`；需要能读 `/ecs/ai-daily` 的 AWS 凭证）。打印最近一轮 fetch 的状态（已完成 / 失败 / 还没看到结束标志）、订阅源数、抓到和新消息条数、评分批次数、热点数、获取失败的订阅源和评分警告条数。时间是 UTC（`aws s3 ls` 显示的是本机时区）；容器输出按块缓冲，几分钟没有新行不代表任务结束，以"Fetch Job 完成"为准。
 - **查看 Fargate 日志**：`aws logs tail /ecs/ai-daily --follow`。
 - **Lightsail 同步**：`systemctl list-timers dnews-feedback-sync.timer`；`journalctl --namespace=dnews -u dnews-feedback-sync.service -n 50`。
 
