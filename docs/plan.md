@@ -9,7 +9,7 @@
 - [ ] 早报内容格式优化：参考appso / xiaohu / ai gap
   - [ ] 优先级顺序
   - [ ] 美化排版
-- [ ] 添加更多信息源：`TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering` 已写进示例配置（spec 003 · 05），线上配置改完（06）才生效
+- [ ] 添加更多订阅源：`TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering` 已写进示例配置（spec 003 · 05），线上配置改完（06）才生效
 - [ ] 允许fetch链接中的内容对信息进行扩展
 - [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录（ticket 03）与沉默订阅源报告命令 `silent-sources`（ticket 04）已实现，新增订阅源、6 个屏蔽项、超时 20 秒与白名单（05）已写进示例配置，**线上配置都待 06**。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
 

@@ -36,7 +36,7 @@ class TestShippedWhitelist:
         unknown = sorted(names - known_source_titles())
         assert unknown == []
 
-    def test_anthropic_community_feeds_are_first_party_but_techcrunch_is_not(self):
+    def test_anthropic_community_sources_are_first_party_but_techcrunch_is_not(self):
         names = load_first_party_sources(str(ROOT / DEFAULT_FIRST_PARTY_FILE))
         assert {"Anthropic Research", "Anthropic Engineering"} <= names
         assert "TechCrunch AI" not in names
