@@ -106,6 +106,10 @@
   - 6 个已有的 `test_fetcher.py` 用例和 3 个手动脚本（`tests/fetch_news.py`、`tests/fetch_nitter.py`、`tests/manual_trigger_fetch_loop_llm_error.py`）跟着新的返回类型改了
   - 失败类别在真实库上验证过：本机起 HTTP 服务端，对 aiohttp 和 requests 两条路径分别试 HTTP 500、超时、端口拒绝、域名无法解析，八种都归到预期的类别（aiohttp 超时抛的是内置 `TimeoutError`，测试里的假异常与它一致），所以测试里的假异常没有偏离真实行为
   - 没有类型检查工具（`pyproject.toml` 里没配 mypy / pyright），靠测试覆盖
+- ✅ 上线运维工具（spec 003 · 06 的复盘）：`scripts/check_config.py <路径>` 在上传线上配置之前，用任务启动同一套规则校验（合法 JSON 且含 `schedule`、`sources`，回看窗口 ≤ 1440，`base_opml` 找得到，`schedule` 能渲染成部署用的调度，订阅源能合并），通过返回 0，否则打印原因返回 1；`scripts/last_fetch_round.py` 读 `/ecs/ai-daily`，找出最近一轮 fetch，报告已完成 / 失败 / 还没看到结束标志，以及订阅源数、条数、评分批次数、热点数、失败订阅源和评分警告条数。流程和注意事项见 `deploy/fargate/README.md` 的「日常运维」
+  - 为什么要做：这次上线里，日志要靠临时写的脚本看，写错了两次（下一轮的起跑时间猜成 :33，实际是 :29；容器输出按块缓冲，把"日志静默"当成了"任务结束"）；改线上配置没有预检，S3 桶又没开版本控制，传错一次之后每轮都会失败，回滚只能靠上传的人自己留了备份
+  - 测试只在两个脚本的入口：`check_config.main`（7 个用例，含"示例配置始终能通过"和"缺顶层配置项时点名"）和 `last_fetch_round.run`（5 个用例，用假的 CloudWatch 客户端，返回形状照 boto3 文档，读到末尾时 token 不变）。命令行接线、README 文字不测；`last_fetch_round` 另用线上真实日志手动跑过一次，03:29 UTC 那一轮：370 个订阅源、抓到 542 条、新消息 19 条、评分 1 批、热点 0、失败 0，说明补抓之后评分成本回到了正常水平
+  - `check_config.py` 查不到的：LLM 密钥、S3 权限，这些只有线上任务真正运行才暴露。S3 桶没开版本控制没有动，它在管理员栈里，要不要开由用户决定
 
 **2026-12-17**
 
