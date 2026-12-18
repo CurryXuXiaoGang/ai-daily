@@ -3,15 +3,15 @@
 当前待办
 
 - [ ] 观察 Fargate 定时任务的几次运行（fetch 每 60 分钟，早报 08:00、晚报 17:00，UTC+8），确认无遗漏、无重复推送
-- [ ] 判断 fetch 失败的订阅源是否比本机更差：线上拉取 `news-data/` 后用 `silent-sources` 命令看（`--days` 可调），线上配置改完（spec 003 · 06）再看一轮
+- [ ] 判断 fetch 失败的订阅源是否比本机更差：线上拉取 `news-data/` 后用 `silent-sources` 命令看（`--days` 可调）；线上配置已于 2026-12-18 改好（spec 003 · 06），积累一天以上的健康记录后再看一轮
 - [ ] 优化提示词： 推送格式；参考链接去除非官方信息； insights 不够深度
 - [ ] 日志系统，保存到文件，push和fetch分开，
 - [ ] 早报内容格式优化：参考appso / xiaohu / ai gap
   - [ ] 优先级顺序
   - [ ] 美化排版
-- [ ] 添加更多订阅源：`TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering` 已写进示例配置（spec 003 · 05），线上配置改完（06）才生效
+- [ ] 添加更多订阅源：`TechCrunch AI`、`Anthropic Research`、`Anthropic Engineering` 已写进示例配置（spec 003 · 05）和线上配置（2026-12-18 生效），是否真有条目进来要等一天后看抓取数据
 - [ ] 允许fetch链接中的内容对信息进行扩展
-- [ ] 更多信息源以及信息获取不全（spec 003）：回看窗口 24 小时与逐条过期已实现（ticket 02），线上配置待 06；订阅源健康记录（ticket 03）与沉默订阅源报告命令 `silent-sources`（ticket 04）已实现，新增订阅源、6 个屏蔽项、超时 20 秒与白名单（05）已写进示例配置，**线上配置都待 06**。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
+- [ ] 更多信息源以及信息获取不全（spec 003）：代码（ticket 01–05）已合并部署，线上配置已于 2026-12-18 01:47 UTC 改好（窗口 1440、超时 20、屏蔽 6 个、新增 3 个）。**待验收（线上积累一天后，ticket 06 的最后几项）**：公众号订阅源里有产出的数量从个位数涨到几十个（没涨就回头查别的原因）；`Anthropic News` 和两个社区订阅有条目，Anthropic 发布当天相关条目进了抓取数据；跑一次 `silent-sources`，按名单决定还要不要再屏蔽。原来举的 glasswing 是 5 月的旧例子、GitHub Blog 已在列表里，见 2026-12-17 的开发进度
 
 
 长期待办
@@ -81,7 +81,13 @@
 
 **2026-12-18**
 
-- ✅ 订阅源覆盖 ticket 05 订阅源与配置数据：`config.json.example` 新增三个订阅源、屏蔽 6 个永久失败的订阅源、`fetch.timeout` 改 20；白名单加入 `Anthropic Research`、`Anthropic Engineering`。**线上配置没改**，要等 06（代码先部署、配置后改）
+- 🔄 订阅源覆盖 ticket 06 上线与验证（**线上配置已改，一天后的验收未做**）：先确认代码，再改配置，顺序没反
+  - 代码：#55 的 `deploy-fargate` 在 01:08:55 UTC 完成；01:29 UTC 那一轮 fetch 在新代码上跑完且无异常（373 个订阅源、抓到 37 条、新消息 15 条、评分 1 批、热点 0 条），并写出了 `source-health-2026-12-18.jsonl`，证明新代码在线上生效。之后才改配置
+  - 配置：01:47 UTC 更新 S3 的 `config/config.json`，只改了窗口 `fetch_lookback_minutes` 120 → 1440、`fetch.timeout` 10 → 20、`sources.block` 加 6 个、`sources.add` 加 3 个（`immediate_push_max_age_minutes` 没设，默认 120）。上传前用 `load_config` 与 `merge_sources` 校验过，订阅源 372 → 369；上传后回读与上传文件一致。S3 桶没开版本控制，回滚靠改前下载的副本
+  - 改配置后的第一轮（02:29 UTC）：370 个订阅源；抓到 553 条、新消息 108 条、评分 2 批、热点 0 条，**没有即时推送**。评分成本是一次性上升，之后每轮只评分去重后的新条目。获取失败的订阅源从改配置前一轮的 11 个降到 1 个（`傅盛(@FuSheng_0306)`，错误信息为空，像超时）；那 6 个永久失败的订阅源不再出现
+  - 顺带观察，未处理：这一轮第 1 批 106 条里有 2 条（一个公众号链接、一条 X 推文）没拿到评分，因为 LLM 返回的链接和输入对不上，是 `src/llm.py` 的 `_reconcile_batch_results` 已有的"只保留能对上的结果"行为，不是这次改动引入的
+  - **还没做**（要等线上积累一天以上数据，见 TODO）：公众号订阅源有产出的数量是否涨到几十个；`Anthropic News` 与两个社区订阅是否有条目；跑一次沉默订阅源报告。做完再把结果写回这里并勾掉 TODO
+- ✅ 订阅源覆盖 ticket 05 订阅源与配置数据：`config.json.example` 新增三个订阅源、屏蔽 6 个永久失败的订阅源、`fetch.timeout` 改 20；白名单加入 `Anthropic Research`、`Anthropic Engineering`。线上配置当时没改，由 06 单独修改（代码先部署、配置后改，见上一条）
   - 新订阅源地址：`TechCrunch AI` 用 `https://techcrunch.com/category/artificial-intelligence/feed/`（本机 HTTP 200，`application/rss+xml`）；两个 Anthropic 订阅用 [Olshansk/rss-feeds](https://github.com/Olshansk/rss-feeds) 的 `feeds/feed_anthropic_research.xml`、`feed_anthropic_engineering.xml`（README 里列的就是这两个文件）。本机访问 `raw.githubusercontent.com` 证书校验失败，所以内容是用 `gh api` 取的；线上能不能直连要看 06 之后的健康记录
   - **条目链接核对（抽样即全量，因为条目数不多）**：Research 215 条、Engineering 30 条，所有条目的链接主机只有 `www.anthropic.com` 和 `institute.anthropic.com`，都在 anthropic.com 下，所以两个都进了白名单。两个订阅的 `pubDate` 都是当天 `00:00:00 +0000`（日期型时间戳），与 `Anthropic News` 一样靠 24 小时回看窗口收进来，不会触发即时推送。另外 Engineering 里有几条链接是 `/research/...` 路径（如 `migrating-api-to-rust`），是 Anthropic 官网自己的归类，不影响一手判断
   - 6 个屏蔽项的 `xmlUrl` 是用脚本从 `resources/rss.opml` 里读出来再写进配置的，不是手抄；每个标题在 OPML 里都只出现一次。测试 `TestShippedSources`（`tests/pytest/test_first_party.py`）合并真实的示例配置与 OPML，断言三个新订阅源在、6 个被屏蔽的不在；做过变异检验：把 `antirez` 的屏蔽地址改错一个字符，测试失败。白名单的"每个名字都是已知订阅源""没有重复"沿用原有用例，新增一条断言两个 Anthropic 订阅在名单里、`TechCrunch AI` 不在
