@@ -15,8 +15,7 @@ def ms(hour, minute, second=0):
 
 
 class FakeLogs:
-    """boto3 logs 客户端里这里用到的两个方法，返回形状照 boto3 文档：
-    get_log_events 每页 2 条，读到末尾时返回空 events 和原样的 nextForwardToken。"""
+    """形状照 boto3 文档；get_log_events 每页 2 条，读到末尾返回空 events 和原样的 token。"""
 
     PAGE = 2
 

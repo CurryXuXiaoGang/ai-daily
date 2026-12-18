@@ -99,3 +99,12 @@ def test_shipped_example_config_passes(monkeypatch):
     monkeypatch.chdir(REPO_ROOT)
 
     assert check_config.main([str(REPO_ROOT / "config.json.example")]) == 0
+
+
+def test_config_missing_a_top_level_section_names_the_section(tmp_path, capsys):
+    path = write_config(tmp_path, lambda c: c.pop("schedule"))
+
+    assert check_config.main([path]) == 1
+
+    out = capsys.readouterr().out
+    assert "❌" in out and "schedule" in out
