@@ -285,6 +285,16 @@ uv run python -m src.main silent-sources --days 7 # 改看最近 7 天（正整�
 | `push_cron` | systemd 部署下**只支持 minute/hour 字段**，其他位必须为 `*`；不支持范围、列表、`*/N`。`loop` 模式下走 croniter，支持完整语法 |
 | `timezone_hours` | -12~14 的整数小时偏移；用于显示和 cron 计算。systemd 部署下 `push_cron` 的 `OnCalendar` 会带上同一时区（见下文），不依赖服务器系统时区；省略则应用与 systemd 都跟随系统时区 |
 
+### fetch 与订阅源（`fetch`、`sources`）
+
+| 字段 | 约束 |
+|------|------|
+| `fetch.timeout` | 单个订阅源的请求超时（秒）。示例配置 20（原 10）：10 秒下，`Microsoft Azure Blog` 本机就要约 9.8 秒，`量子位`、`美团技术团队`、`Microsoft Research Blog` 在线上常超时，慢但可用的订阅源每轮失败。超时的订阅源在健康记录里记为 `timeout` |
+| `sources.add` | 示例配置新增 `TechCrunch AI`（TechCrunch 的 AI 分类订阅，只有摘要）、`Anthropic Research`、`Anthropic Engineering`。后两个是社区项目 [Olshansk/rss-feeds](https://github.com/Olshansk/rss-feeds) 的订阅（`feed_anthropic_research.xml`、`feed_anthropic_engineering.xml`），由 GitHub Actions 每小时爬取 anthropic.com，只有摘要，条目发布时间只有日期（当天 00:00 UTC）。依赖第三方爬虫，可能静默过期，靠 `silent-sources` 报告兜底。Anthropic 没有官方订阅地址；保留 OPML 里的 `Anthropic News`，不再加社区的 News 订阅，避免与它和 X 官方账号重复 |
+| `sources.block` | 示例配置屏蔽 6 个永久失败的订阅源（`TIANYU2FM — 对谈未知领域`、`antirez`、公众号 `Bay的设计奥德赛`、`Hugging Face`、`yikai 的摸鱼笔记`、`开源服务指南`），按 `xmlUrl` 匹配，值取自 `resources/rss.opml`。它们仍留在 OPML 里，只是合并时被滤掉 |
+
+示例配置与 OPML 合并后的结果由 `tests/pytest/test_first_party.py` 的 `TestShippedSources` 守住：三个新订阅源在、6 个被屏蔽的不在（屏蔽项的 `xmlUrl` 写错一个字符就会失败）。示例配置不是线上配置，线上要单独改（spec 003 · 06），且必须在代码部署之后，见 `docs/specs/003-source-coverage.md`。
+
 ### log
 
 `log.retention_days` 仅对 systemd 部署生效，由 `install.sh` 渲染到 journald 命名空间 `dnews` 的 drop-in 配置；修改后必须重跑 `install.sh`。
@@ -311,6 +321,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 - `run_rss_section` 在调用 `compose_digest` 前，给每个待推送条目加布尔字段 `first_party`：条目的 `source`（去掉首尾空白后）在名单里为真，其余为假。`compose_digest` 会把条目整个序列化进提示词，所以字段不用单独传。
 - 名单是 `resources/first_party_sources.txt`，路径可用可选配置 `sources.first_party_file` 覆盖。名称必须与订阅源的 `title` 完全一致（OPML 里的 `title`，或 `sources.add` 里的 `title`）；`#` 开头是注释。粒度是账号级：高管、研究者的个人账号收录，他评论别家产品时也会被当一手，这是接受的取舍。媒体、KOL、聚合站、播客、投资机构不收，拿不准的放在文件末尾"待确认"里默认不生效。
+- 名单里 `sources.add` 一段收的是示例配置里新增的官方订阅源：`OpenAI News`、`Chrome for Developers`、`Cloudflare Developers`，以及社区维护的 `Anthropic Research`、`Anthropic Engineering`（抽样核对过它们的条目链接都指向 `anthropic.com` 或其子域，见 `docs/plan.md` 2026-12-18 的记录）。`TechCrunch AI` 是媒体，不收，只会作为"媒体报道"二手链接出现。
 - 没列进名单的订阅源（包括用户通过反馈新增的）一律按二手处理，后果只是少放一条链接。新增订阅源想当一手，需要手动把它的 `title` 加进名单。
 - 名单文件缺失或读不了：所有条目按二手处理，打印一行 `⚠️`，推送不中断。Docker 镜像整个 `resources/` 目录都会带上，不需要另外处理。
 - 链接规则本身写在 `prompts/digest.md` 里：只放一手来源、同一方的多条推文不重复放、每个事件最多 2 条、找不到一手来源时只放 1 条标"媒体报道"的二手链接、链接只能来自输入条目的 `link` 或正文。没有生成后的代码校验，靠 `tests/replay_digest.py` 回放时检查（见"测试"一节）。
