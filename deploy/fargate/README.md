@@ -161,7 +161,7 @@ gh workflow run deploy-fargate -f schedules_enabled=true
   aws s3 cp s3://<StateBucketName>/config/config.json - | cmp - config.aws.json   # 回读，无输出即一致
   ```
 
-  `check_config.py` 查的是：文件是合法 JSON、`sources.base_opml` 找得到、`schedule.fetch_lookback_minutes` 不超过 1440、`schedule` 能渲染成部署用的调度、订阅源能合并。LLM 密钥、S3 权限不在检查范围内。改完确认生效，见下面的"确认最近一轮抓取"。
+  `check_config.py` 查的是：文件是合法 JSON 且含 `schedule`、`sources`、`schedule.fetch_lookback_minutes` 不超过 1440、`sources.base_opml` 找得到、`schedule` 能渲染成部署用的调度、订阅源能合并。LLM 密钥、S3 权限不在检查范围内。改完确认生效，见下面的"确认最近一轮抓取"。
 - **改调度**（`schedule`）：更新 `config.aws.json`，重新上传到 S3：`aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json`，再 `gh workflow run deploy-fargate`（调度由部署时渲染，改了必须重新部署）。
 - **改其他配置**：同上更新 S3 对象；Fargate 下一次任务自动拉取生效；Lightsail 上重新拉取并重启：
 

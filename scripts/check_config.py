@@ -35,6 +35,9 @@ def main(argv=None) -> int:
     except (ValueError, OSError) as e:
         print(f"❌ {e}")
         return 1
+    except KeyError as e:
+        print(f"❌ 配置里缺少 {e.args[0]!r}")
+        return 1
     print(f"✅ 配置通过：合并后 {len(sources)} 个订阅源")
     return 0
 

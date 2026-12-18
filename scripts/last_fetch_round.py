@@ -44,7 +44,7 @@ def _summarise(stream, events):
             "容器输出按块缓冲，几分钟没有新行不代表结束，也不代表卡住"
         )
     lines += [m for m in messages if any(k in m for k in SUMMARY_MARKERS) or "Fetch Job 完成" in m]
-    failed = [FAILED_SOURCE.search(m).group(1) for m in messages if "获取失败" in m and FAILED_SOURCE.search(m)]
+    failed = [hit.group(1) for m in messages if (hit := FAILED_SOURCE.search(m))]
     lines.append(f"获取失败 {len(failed)} 个" + (f": {', '.join(failed)}" if failed else ""))
     lines.append(f"评分警告 {sum('评分结果异常' in m for m in messages)} 条")
     return "\n".join(lines)
