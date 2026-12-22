@@ -2,6 +2,7 @@
 
 当前待办
 
+- [ ] 每天一次推送（spec 004）上线：代码合并部署后，按 `docs/specs/004-daily-single-push.md` 的「上线」改线上配置（`fetch_cron: ["30 7 * * *"]`、`push_cron: ["0 8 * * *"]`、`immediate_push_enabled: false`，删 `fetch_interval_minutes`），重新部署调度（共享基础设施变更，由用户确认后执行）。次日核对：07:30 有一轮抓取且在 08:00 前完成（`last_fetch_round.py` 看耗时）、08:00 收到含三个板块的早报、17:00 没有推送、全天没有快讯；耗时超过 30 分钟就把 `fetch_cron` 往前挪
 - [ ] 观察 Fargate 定时任务的几次运行（fetch 每 60 分钟，早报 08:00、晚报 17:00，UTC+8），确认无遗漏、无重复推送
 - [ ] 判断 fetch 失败的订阅源是否比本机更差：线上拉取 `news-data/` 后用 `silent-sources` 命令看（`--days` 可调）；线上配置已于 2026-12-18 改好（spec 003 · 06），积累一天以上的健康记录后再看一轮
 - [ ] 优化提示词： 推送格式；参考链接去除非官方信息； insights 不够深度
@@ -76,8 +77,15 @@
 | 早报质量（spec 002） | 读者定为"在 Discord / 飞书里扫读的 AI 开发者"。**参考链接**只放**一手来源**（厂商博客与文档、官方账号、论文、开源仓库、官方报告，含高管与研究者就自己公司或论文发的内容），每个**事件**最多 2 条，找不到一手来源时放一条标"媒体报道"的二手链接；用白名单 `resources/first_party_sources.txt`（账号级、默认二手）落实，条目带 `first_party` 标记，不做生成后校验。版式取"分层"：顶部放 `highlights` 要点（不展示 `lead`），**事件**按三档排序（改变你这周能做什么 / 可迁移的方法 / 公司与行业），前 3 个详写 3 个要点，其余在"其他值得看"下一行一个，总数 4–10；**早报**与**晚报**共用。洞察改成 2 段、250–400 字，每段以素材里没有直说的判断开头、以"接下来看什么"收尾，不复述事件段里的数字，跨天关联暂不做。拆成三个 PR：链接规则 → 版式 → 洞察，每个用 12-12 到 12-15 四天的固定输入回放，新旧输出并排贴进 PR | 实测早报 10.5k–14.8k 字符、Discord 要发 6–8 条，4 期 51 个 x.com 链接里混有 KOL 与媒体，`lead` / `highlights` 读者根本看不到，洞察实际长度是提示词上限的 2 倍且大量重复数字。白名单是明确的数据，可评审可增减，比只靠提示词稳；按评分排序不行，评分衡量"值不值得推"而不是"对读者多重要"；晚报与早报共用 RSS 提示词，拆两份以后每次调都要改两处 |
 | 早报质量的合并方式 | 5 个 ticket 在同一个分支 `feat/digest-quality` 上做，每个 ticket 一个提交，全部做完后开一个 PR、一次合并，取代原先"三个 PR 逐个合并"。每个 ticket 做完、开始下一个之前，用户先看四天回放（02 还要审白名单草稿） | 2026-12-15 用户要求做完再统一合并。5 个 ticket 本来就是一条依赖链，拆开合并也不能单独上线（版式的样稿要用白名单取链接，洞察要对着新版式验证）；"用户看过回放再合并"的把关挪到 ticket 之间。代价：链接、版式、洞察同时上线，出问题只能整个 revert；分支存活期间要把 main 的更新合进来 |
 | ticket 写本地文件 | `/to-tickets` 拆出的 ticket 写到 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，`.scratch/` 加进 `.gitignore`，不入库，不发 GitHub issue；拆分与依赖顺序记在对应 spec 的"拆分与顺序"里。`/triage` 处理的 Discord 反馈与故障 issue 仍是 GitHub issue。已为 spec 002 发出的父 issue #43 与子 issue #44–#48 全部关闭（不删） | 2026-12-15 用户明确不想让 ticket 进 GitHub。ticket 只是进度状态，做完即过期，规格与验收标准已在 spec 里，做了什么留在 PR 与开发进度，再提交一份会成为第三份会漂移的副本；仓库公开，ticket 发上去人人可见，且 `ready-for-agent` 的 issue 会被外部 agent 拉到、白白在下面评论。代价：ticket 状态只在本机，换机器或清理工作区会丢，所以 spec 的"拆分与顺序"必须自己写全 5 个 ticket 与依赖；关闭 issue 可逆，删除不可逆 |
+| 每天抓一次再推送（spec 004） | 新增 `schedule.fetch_cron`（格式同 `push_cron`，与 `fetch_interval_minutes` 二选一，都配或都没配报错点名两键）和 `schedule.immediate_push_enabled`（默认 `true`）。线上配置改成 `fetch_cron: ["30 7 * * *"]`、`push_cron: ["0 8 * * *"]`、`immediate_push_enabled: false`；三个扩展板块、反馈服务不动。cron 模式下 `run_fetch_job` 的间隔按 1440 算（回看窗口取上限、去重总读前一天）；`loop` 模式遇到 `fetch_cron` 启动即报错；`config.json.example` 默认不改 | 用户嫌每天 24 次抓取 + 晚报 + 快讯费钱，只要每天 8 点一次推送。fetch 的调度只能是 `rate(N minutes)`（从部署时刻起算），不能指定"每天几点"，所以要补按时刻调度；即时推送在抓取任务里、没有开关。先代码、后改配置，反过来旧代码读不到 `fetch_interval_minutes`。取舍：评分按新条目计，每天要评的条目数基本不变，省下的是 23 次 Fargate 任务与 S3 同步、一次晚报和快讯生成，不会降到 1/24（实际费用构成没测）；当天抓取失败则早报缺内容且前一天条目拿不回来；官方首发等热点最长晚约 24 小时；两次抓取间隔不恰好 24 小时时缝隙里的条目可能漏掉 |
 
 ## 开发进度
+
+**2026-12-22**
+
+- ✅ 每天一次推送（spec 004）代码：`fetch_cron` 与 `immediate_push_enabled` 两个新配置项，涉及 `scripts/_gen_schedule.py`（Scheduler 的 cron 调度）、`scripts/_gen_units.py`（systemd `OnCalendar`，模板触发行改成 `{{FETCH_TIMER_LINES}}` 占位）、`src/main.py`（`effective_fetch_interval_minutes()`、即时推送开关、`cmd_loop` 拒绝）。**线上配置没改，调度也没改**，等代码合并部署后由用户确认再按 spec「上线」一节操作
+  - 测试按 spec 约定的四个缝：`test_gen_schedule.py`、`test_check_config.py`、`test_main_fetch_job.py`（含 `TestDailyCronFetch`、`TestImmediatePushSwitch`）、`test_gen_units.py`，另在 `test_main.py` 加 `cmd_loop` 的一条。先红后绿：cron 渲染、互斥与空列表、`main()` 摘要打印、cron 模式窗口与跨天去重、即时推送开关、`cmd_loop` 拒绝、systemd cron 触发。**补写的钉住测试**（写时就是绿的）：`check_config` 的两条（它靠 `render_schedules` 校验）、`run_fetch_job` 的互斥、systemd 间隔模式输出不变、`immediate_push_enabled` 缺省为开
+  - 跨天去重的用例让第二天的抓取比前一天早一分钟启动，模拟 Fargate 启动时刻的波动
 
 **2026-12-18**
 

@@ -26,6 +26,23 @@ def timezone_name(hours) -> str:
     return f"Etc/GMT{-hours:+d}"
 
 
+def fetch_trigger(schedule: dict):
+    """抓取任务的触发方式：("cron", [表达式…]) 或 ("interval", 分钟)。二者必须且只能配一个。"""
+    cron = schedule.get("fetch_cron")
+    interval = schedule.get("fetch_interval_minutes")
+    if (cron is None) == (interval is None):
+        raise ValueError(
+            "schedule.fetch_cron 与 schedule.fetch_interval_minutes 必须且只能配一个"
+        )
+    if cron is not None:
+        if not cron:
+            raise ValueError(
+                "schedule.fetch_cron 不能为空（要按间隔抓取请改配 fetch_interval_minutes）"
+            )
+        return "cron", cron
+    return "interval", interval
+
+
 def cron_to_oncalendar(expr: str, timezone_hours=None) -> str:
     """5 段 cron 表达式 → systemd OnCalendar 字符串。
 
@@ -110,14 +127,27 @@ def main() -> int:
         summary.append("  同步定时器  → 每 10 分钟（S3 fetch 文件 + git pull）")
         summary.append(f"  日志保留    → {log_retention} 天")
     else:
-        fetch_min = config["schedule"]["fetch_interval_minutes"]
-        if not isinstance(fetch_min, int) or fetch_min <= 0:
-            raise ValueError(f"fetch_interval_minutes 必须是正整数: {fetch_min}")
+        timezone_hours = config["schedule"].get("timezone_hours")
+        fetch_mode, fetch_value = fetch_trigger(config["schedule"])
+        if fetch_mode == "cron":
+            fetch_lines = "\n".join(
+                f"OnCalendar={cron_to_oncalendar(c, timezone_hours)}" for c in fetch_value
+            )
+            fetch_summary = [
+                f"  fetch '{c}' → {line}"
+                for c, line in zip(fetch_value, fetch_lines.split("\n"))
+            ]
+        else:
+            if not isinstance(fetch_value, int) or fetch_value <= 0:
+                raise ValueError(f"fetch_interval_minutes 必须是正整数: {fetch_value}")
+            fetch_lines = f"OnActiveSec=1s\nOnUnitActiveSec={fetch_value}min"
+            fetch_summary = [
+                f"  fetch 间隔  → 每 {fetch_value} 分钟（间隔触发，从上次完成开始计时）"
+            ]
 
         push_crons = config["schedule"]["push_cron"]
         if not push_crons:
             raise ValueError("config.schedule.push_cron 不能为空")
-        timezone_hours = config["schedule"].get("timezone_hours")
         push_lines = "\n".join(
             f"OnCalendar={cron_to_oncalendar(c, timezone_hours)}" for c in push_crons
         )
@@ -125,7 +155,7 @@ def main() -> int:
         renderings = [
             ("dnews-fetch.service.tmpl", "dnews-fetch.service", {}),
             ("dnews-fetch.timer.tmpl",   "dnews-fetch.timer",
-             {"FETCH_INTERVAL_MIN": fetch_min}),
+             {"FETCH_TIMER_LINES": fetch_lines}),
             ("dnews-push.service.tmpl",  "dnews-push.service", {}),
             ("dnews-push.timer.tmpl",    "dnews-push.timer",
              {"PUSH_ONCALENDAR_LINES": push_lines}),
@@ -137,7 +167,7 @@ def main() -> int:
                 ("dnews-feedback.service.tmpl", "dnews-feedback.service", {})
             )
 
-        summary.append(f"  fetch 间隔  → 每 {fetch_min} 分钟（间隔触发，从上次完成开始计时）")
+        summary.extend(fetch_summary)
         for c, line in zip(push_crons, push_lines.split("\n")):
             summary.append(f"  push '{c}' → {line}")
         summary.append(f"  日志保留    → {log_retention} 天")

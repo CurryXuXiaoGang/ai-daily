@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _gen_units import timezone_name  # noqa: E402
+from _gen_units import fetch_trigger, timezone_name  # noqa: E402
 
 SCHEDULES_MARKER = "  # {{SCHEDULES}}"
 
@@ -95,15 +95,30 @@ def render_schedules(schedule: dict) -> str:
     if not push_crons:
         raise ValueError("config.schedule.push_cron 不能为空")
     timezone = schedule_timezone(schedule.get("timezone_hours"))
-    blocks = [
-        _block(
-            "FetchSchedule",
-            "ai-daily-fetch",
-            "ai-daily fetch",
-            fetch_rate(schedule.get("fetch_interval_minutes")),
-            "fetch",
+    blocks = []
+    mode, trigger = fetch_trigger(schedule)
+    if mode == "cron":
+        for index, expr in enumerate(trigger, 1):
+            blocks.append(
+                _block(
+                    f"FetchSchedule{index}",
+                    f"ai-daily-fetch-{index}",
+                    f"ai-daily fetch {expr}",
+                    push_cron_expression(expr),
+                    "fetch",
+                    timezone,
+                )
+            )
+    else:
+        blocks.append(
+            _block(
+                "FetchSchedule",
+                "ai-daily-fetch",
+                "ai-daily fetch",
+                fetch_rate(trigger),
+                "fetch",
+            )
         )
-    ]
     for index, expr in enumerate(push_crons, 1):
         blocks.append(
             _block(
@@ -136,8 +151,13 @@ def main(argv=None) -> int:
     rendered = render_template(Path(args.template).read_text(encoding="utf-8"), schedule)
     Path(args.output).write_text(rendered, encoding="utf-8")
 
-    print(f"fetch → {fetch_rate(schedule.get('fetch_interval_minutes'))}")
     timezone = schedule_timezone(schedule.get("timezone_hours"))
+    mode, trigger = fetch_trigger(schedule)
+    if mode == "cron":
+        for expr in trigger:
+            print(f"fetch '{expr}' → {push_cron_expression(expr)} ({timezone})")
+    else:
+        print(f"fetch → {fetch_rate(trigger)}")
     for expr in schedule["push_cron"]:
         print(f"push '{expr}' → {push_cron_expression(expr)} ({timezone})")
     return 0
