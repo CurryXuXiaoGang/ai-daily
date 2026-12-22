@@ -83,7 +83,7 @@
 
 **2026-12-22**
 
-- ✅ 每天一次推送（spec 004）代码：`fetch_cron` 与 `immediate_push_enabled` 两个新配置项，涉及 `scripts/_gen_schedule.py`（Scheduler 的 cron 调度）、`scripts/_gen_units.py`（systemd `OnCalendar`，模板触发行改成 `{{FETCH_TIMER_LINES}}` 占位）、`src/main.py`（`fetch_interval_minutes()`、即时推送开关、`cmd_loop` 拒绝）。**线上配置没改，调度也没改**，等代码合并部署后由用户确认再按 spec「上线」一节操作
+- ✅ 每天一次推送（spec 004）代码：`fetch_cron` 与 `immediate_push_enabled` 两个新配置项，涉及 `scripts/_gen_schedule.py`（Scheduler 的 cron 调度）、`scripts/_gen_units.py`（systemd `OnCalendar`，模板触发行改成 `{{FETCH_TIMER_LINES}}` 占位）、`src/main.py`（`effective_fetch_interval_minutes()`、即时推送开关、`cmd_loop` 拒绝）。**线上配置没改，调度也没改**，等代码合并部署后由用户确认再按 spec「上线」一节操作
   - 测试按 spec 约定的四个缝：`test_gen_schedule.py`、`test_check_config.py`、`test_main_fetch_job.py`（含 `TestDailyCronFetch`、`TestImmediatePushSwitch`）、`test_gen_units.py`，另在 `test_main.py` 加 `cmd_loop` 的一条。先红后绿：cron 渲染、互斥与空列表、`main()` 摘要打印、cron 模式窗口与跨天去重、即时推送开关、`cmd_loop` 拒绝、systemd cron 触发。**补写的钉住测试**（写时就是绿的）：`check_config` 的两条（它靠 `render_schedules` 校验）、`run_fetch_job` 的互斥、systemd 间隔模式输出不变、`immediate_push_enabled` 缺省为开
   - 跨天去重的用例让第二天的抓取比前一天早一分钟启动，模拟 Fargate 启动时刻的波动
 

@@ -124,7 +124,7 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
 MAX_FETCH_LOOKBACK_MINUTES = 1440
 
 
-def fetch_interval_minutes(schedule: Dict) -> int:
+def effective_fetch_interval_minutes(schedule: Dict) -> int:
     """抓取任务的间隔（分钟）；按 `fetch_cron` 触发时没有固定间隔，按一天算。"""
     cron = schedule.get("fetch_cron")
     interval = schedule.get("fetch_interval_minutes")
@@ -148,7 +148,7 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
     print(f"🔄 Fetch Job | {now_local().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'=' * 50}")
 
-    interval = fetch_interval_minutes(config["schedule"])
+    interval = effective_fetch_interval_minutes(config["schedule"])
     lookback = max(configured_lookback, interval)
     threshold = lookback + interval
     cutoff = now_utc - timedelta(minutes=lookback)
