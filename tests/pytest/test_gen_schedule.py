@@ -104,6 +104,51 @@ class TestRenderSchedules:
             _gen_schedule.render_schedules({"fetch_interval_minutes": 60, "push_cron": []})
 
 
+class TestFetchCronSchedule:
+    CRON_CFG = {
+        "fetch_cron": ["30 7 * * *"],
+        "push_cron": ["0 8 * * *"],
+        "timezone_hours": 8,
+    }
+
+    def _resources(self, schedule=None):
+        text = "Resources:\n" + _gen_schedule.render_schedules(schedule or self.CRON_CFG)
+        return load_template(text)["Resources"]
+
+    def test_daily_fetch_and_single_push_carry_cron_and_timezone(self):
+        resources = self._resources()
+
+        assert list(resources) == ["FetchSchedule1", "PushSchedule1"]
+        fetch = resources["FetchSchedule1"]["Properties"]
+        assert fetch["ScheduleExpression"] == "cron(30 7 * * ? *)"
+        assert fetch["ScheduleExpressionTimezone"] == "Etc/GMT-8"
+        override = json.loads(fetch["Target"]["Input"])
+        assert override == {"containerOverrides": [{"name": "app", "command": ["fetch"]}]}
+
+    def test_each_fetch_cron_entry_gets_its_own_schedule(self):
+        schedule = {**self.CRON_CFG, "fetch_cron": ["30 7 * * *", "30 12 * * *"]}
+
+        fetches = [n for n in self._resources(schedule) if n.startswith("FetchSchedule")]
+
+        assert fetches == ["FetchSchedule1", "FetchSchedule2"]
+
+
+    @pytest.mark.parametrize(
+        "fetch_keys",
+        [
+            {"fetch_cron": ["30 7 * * *"], "fetch_interval_minutes": 60},
+            {},
+            {"fetch_cron": []},
+        ],
+        ids=["both", "neither", "empty-cron"],
+    )
+    def test_exactly_one_of_fetch_cron_and_interval_is_required(self, fetch_keys):
+        schedule = {"push_cron": ["0 8 * * *"], "timezone_hours": 8, **fetch_keys}
+
+        with pytest.raises(ValueError, match="fetch_cron.*fetch_interval_minutes"):
+            _gen_schedule.render_schedules(schedule)
+
+
 class TestRenderTemplate:
     TEMPLATE = "Resources:\n  Foo:\n    Type: AWS::SNS::Topic\n" + _gen_schedule.SCHEDULES_MARKER + "\nOutputs: {}\n"
 
@@ -135,3 +180,24 @@ def test_main_writes_rendered_template(tmp_path, capsys):
     assert code == 0
     assert "PushSchedule2" in output.read_text()
     assert "Etc/GMT-8" in capsys.readouterr().out
+
+
+def test_main_renders_a_fetch_cron_config(tmp_path, capsys):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"schedule": TestFetchCronSchedule.CRON_CFG}))
+    template = tmp_path / "template.yaml"
+    template.write_text(TestRenderTemplate.TEMPLATE)
+    output = tmp_path / "out.yaml"
+
+    code = _gen_schedule.main(
+        ["--config", str(config), "--template", str(template), "--output", str(output)]
+    )
+
+    assert code == 0
+    assert set(load_template(output.read_text())["Resources"]) == {
+        "Foo",
+        "FetchSchedule1",
+        "PushSchedule1",
+    }
+    out = capsys.readouterr().out
+    assert "fetch '30 7 * * *' → cron(30 7 * * ? *)" in out

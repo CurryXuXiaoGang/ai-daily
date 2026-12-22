@@ -74,6 +74,31 @@ def test_schedule_that_deploy_cannot_render_is_rejected(tmp_path, capsys):
     assert "0 8 1 * *" in capsys.readouterr().out
 
 
+def _daily_fetch(config):
+    schedule = config["schedule"]
+    del schedule["fetch_interval_minutes"]
+    schedule.update(fetch_cron=["30 7 * * *"], push_cron=["0 8 * * *"])
+
+
+def test_daily_fetch_cron_config_passes(tmp_path, capsys):
+    path = write_config(tmp_path, _daily_fetch)
+
+    assert check_config.main([path]) == 0
+
+    assert "3 个订阅源" in capsys.readouterr().out
+
+
+def test_fetch_cron_together_with_interval_is_rejected(tmp_path, capsys):
+    path = write_config(
+        tmp_path, lambda c: c["schedule"].update(fetch_cron=["30 7 * * *"])
+    )
+
+    assert check_config.main([path]) == 1
+
+    out = capsys.readouterr().out
+    assert "fetch_cron" in out and "fetch_interval_minutes" in out
+
+
 def test_missing_or_malformed_file_is_reported_not_raised(tmp_path, capsys):
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")

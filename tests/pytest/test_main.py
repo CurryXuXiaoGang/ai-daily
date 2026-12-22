@@ -92,3 +92,26 @@ class TestLoopStartup:
         mock_check.assert_awaited_once_with(sample_config["llm"])
         mock_fetch_loop.assert_not_called()
         mock_push_loop.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_loop_refuses_a_fetch_cron_config_before_doing_anything(
+        self, sample_config, capsys
+    ):
+        schedule = sample_config["schedule"]
+        del schedule["fetch_interval_minutes"]
+        schedule["fetch_cron"] = ["30 7 * * *"]
+        with patch(
+            "main.check_llm_available", new_callable=AsyncMock
+        ) as mock_check, patch(
+            "main.fetch_loop", new_callable=AsyncMock
+        ) as mock_fetch_loop, patch(
+            "main.push_loop", new_callable=AsyncMock
+        ) as mock_push_loop:
+            exit_code = await cmd_loop(sample_config)
+
+        assert exit_code == 1
+        out = capsys.readouterr().out
+        assert "fetch_cron" in out and "fetch_interval_minutes" in out
+        mock_check.assert_not_called()
+        mock_fetch_loop.assert_not_called()
+        mock_push_loop.assert_not_called()

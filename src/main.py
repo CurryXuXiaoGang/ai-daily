@@ -124,6 +124,17 @@ def is_morning_push(now: datetime, config: Dict) -> bool:
 MAX_FETCH_LOOKBACK_MINUTES = 1440
 
 
+def fetch_interval_minutes(schedule: Dict) -> int:
+    """抓取任务的间隔（分钟）；按 `fetch_cron` 触发时没有固定间隔，按一天算。"""
+    cron = schedule.get("fetch_cron")
+    interval = schedule.get("fetch_interval_minutes")
+    if (cron is None) == (interval is None):
+        raise ValueError(
+            "schedule.fetch_cron 与 schedule.fetch_interval_minutes 必须且只能配一个"
+        )
+    return MAX_FETCH_LOOKBACK_MINUTES if cron is not None else interval
+
+
 async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
     now_utc = now or datetime.now(timezone.utc)
     configured_lookback = config["schedule"].get("fetch_lookback_minutes", 120)
@@ -137,7 +148,7 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
     print(f"🔄 Fetch Job | {now_local().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"{'=' * 50}")
 
-    interval = config["schedule"]["fetch_interval_minutes"]
+    interval = fetch_interval_minutes(config["schedule"])
     lookback = max(configured_lookback, interval)
     threshold = lookback + interval
     cutoff = now_utc - timedelta(minutes=lookback)
@@ -228,14 +239,23 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
     no_content_marker = config["filter"].get("no_content_marker", "[NO_NEW_CONTENT]")
     all_hot_entries = select_hot_entries(scored, preferences.score_rules, hot_threshold)
     max_age_minutes = config["schedule"].get("immediate_push_max_age_minutes", 120)
+    immediate_push_enabled = config["schedule"].get("immediate_push_enabled", True)
     hot_entries = [
         e
         for e in all_hot_entries
-        if not e.get("published")
-        or now_utc - datetime.fromisoformat(e["published"])
-        <= timedelta(minutes=max_age_minutes)
+        if immediate_push_enabled
+        and (
+            not e.get("published")
+            or now_utc - datetime.fromisoformat(e["published"])
+            <= timedelta(minutes=max_age_minutes)
+        )
     ]
-    if len(hot_entries) < len(all_hot_entries):
+    if not immediate_push_enabled:
+        if all_hot_entries:
+            print(
+                f"ℹ️ 即时推送已关闭，{len(all_hot_entries)} 条热点留给汇总推送"
+            )
+    elif len(hot_entries) < len(all_hot_entries):
         print(
             f"ℹ️ {len(all_hot_entries) - len(hot_entries)} 条热点发布已超过 "
             f"{max_age_minutes} 分钟，不触发即时推送，留给汇总推送"
@@ -600,6 +620,12 @@ async def cmd_silent_sources(
 
 async def cmd_loop(config: Dict) -> int:
     """长跑模式（本地开发/调试用）"""
+    if config["schedule"].get("fetch_cron") is not None:
+        print(
+            "❌ loop 模式不支持 schedule.fetch_cron，"
+            "请改配 schedule.fetch_interval_minutes，或分别运行 fetch / push 子命令"
+        )
+        return 1
     print("🔍 检查 LLM 接口可用性...")
     try:
         await check_llm_available(config["llm"])
