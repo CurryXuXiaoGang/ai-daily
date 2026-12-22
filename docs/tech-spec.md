@@ -41,6 +41,7 @@ CLI 子命令分工（详见 `python -m src.main --help`）：
 ┌─────────────────────────────────────────────────────────────┐
 │                     config.json                             │
 │  schedule.fetch_interval_minutes  → dnews-fetch.timer       │
+│  or schedule.fetch_cron           → dnews-fetch.timer       │
 │  schedule.push_cron               → dnews-push.timer        │
 │  log.retention_days               → journald@dnews retention│
 └────────────────────────┬────────────────────────────────────┘
@@ -145,7 +146,7 @@ scripts/                   部署脚本(仅生产 systemd 部署使用)
 
 systemd/                   systemd 单元模板(由 _gen_units.py 渲染并装入 /etc/systemd/system/)
 ├── dnews-fetch.service.tmpl    fetch service 单元模板
-├── dnews-fetch.timer.tmpl      fetch 定时器(OnUnitActiveSec 间隔触发)
+├── dnews-fetch.timer.tmpl      fetch 定时器(OnUnitActiveSec 间隔触发，或按 fetch_cron 的 OnCalendar)
 ├── dnews-push.service.tmpl     push service 单元模板
 ├── dnews-push.timer.tmpl       push 定时器(OnCalendar 日历触发)
 ├── dnews-feedback.service.tmpl 反馈机器人常驻单元(仅 feedback.enabled 时渲染,Restart=always,无 timer)
@@ -279,8 +280,10 @@ uv run python -m src.main silent-sources --days 7 # 改看最近 7 天（正整�
 
 | 字段 | 约束 |
 |------|------|
-| `fetch_interval_minutes` | systemd 部署下用 `OnUnitActiveSec` 实现，从上次任务**完成**开始计时（非日历对齐） |
-| `fetch_lookback_minutes` | **回看窗口**，默认 120，示例配置 1440。逐条判断发布时间，一条过期不再让该订阅源剩余的条目被放弃；小于 `fetch_interval_minutes` 时按后者处理。**上限 1440**：去重只读当天和前一天的抓取文件，窗口更长，已入库的条目会被当成新条目重复入库，所以大于 1440 时 `run_fetch_job` 启动即抛 `ValueError`，不静默截断。去重的取舍：`fetch_lookback_minutes + fetch_interval_minutes` 超过当天已过的分钟数时同时加载前一天的文件，1440 下总是加载（含跨过午夜的那一轮）。时间戳只有日期的条目不做特殊识别：保留原发布时间（当天 00:00 UTC），窗口够长就自然收进来，之后和别的条目一样按 `fetched_at` 参与汇总推送 |
+| `fetch_interval_minutes` | systemd 部署下用 `OnUnitActiveSec` 实现，从上次任务**完成**开始计时（非日历对齐）；Fargate 下渲染成 `rate(N minutes)`，从部署时刻起算。与 `fetch_cron` 二选一：`run_fetch_job`、`_gen_schedule.py`、`_gen_units.py` 在两个都配或都没配时报错并点名这两个键 |
+| `fetch_cron` | 按固定时刻抓取（spec 004），格式与限制同 `push_cron`（只支持 minute/hour），按 `timezone_hours` 解释，每条渲染成一个 Scheduler 调度（`FetchSchedule1…`，带时区）或一行 systemd `OnCalendar`。不能为空列表。没有固定间隔，`run_fetch_job` 里的间隔按 1440 算：**回看窗口**固定为上限 1440、去重总是加载前一天的抓取文件。**`loop` 模式不支持**，`cmd_loop` 启动即报错。两次抓取相隔不一定恰好 24 小时（Fargate 启动时刻有几十秒波动），发布在这段缝隙里的条目可能漏掉；窗口上限不能再加大 |
+| `immediate_push_enabled` | 默认 `true`。`false` 时抓取任务不生成、不发送**即时推送**（不调用 `generate_immediate_push`、不写 notify 文件），**热点**照常评分入库，由汇总推送按 `fetched_at` 选中；日志里打印被留给汇总推送的热点条数 |
+| `fetch_lookback_minutes` | **回看窗口**，默认 120，示例配置 1440。逐条判断发布时间，一条过期不再让该订阅源剩余的条目被放弃；小于 `fetch_interval_minutes` 时按后者处理（用 `fetch_cron` 时按 1440）。**上限 1440**：去重只读当天和前一天的抓取文件，窗口更长，已入库的条目会被当成新条目重复入库，所以大于 1440 时 `run_fetch_job` 启动即抛 `ValueError`，不静默截断。去重的取舍：`fetch_lookback_minutes + fetch_interval_minutes` 超过当天已过的分钟数时同时加载前一天的文件，1440 下总是加载（含跨过午夜的那一轮）。时间戳只有日期的条目不做特殊识别：保留原发布时间（当天 00:00 UTC），窗口够长就自然收进来，之后和别的条目一样按 `fetched_at` 参与汇总推送 |
 | `immediate_push_max_age_minutes` | 默认 120。抓取任务选出**热点**后，只有"抓取时刻减发布时间不超过该值"的才进即时推送，其余照常评分入库、由汇总推送按 `fetched_at` 选中；发布时间未知（订阅里没有时间）的按新鲜处理；时间戳只有日期的条目按其午夜时间计算，不会满足。本轮没有新鲜的热点时不生成也不发送即时推送，日志里会打印被跳过的条数 |
 | `push_cron` | systemd 部署下**只支持 minute/hour 字段**，其他位必须为 `*`；不支持范围、列表、`*/N`。`loop` 模式下走 croniter，支持完整语法 |
 | `timezone_hours` | -12~14 的整数小时偏移；用于显示和 cron 计算。systemd 部署下 `push_cron` 的 `OnCalendar` 会带上同一时区（见下文），不依赖服务器系统时区；省略则应用与 systemd 都跟随系统时区 |
@@ -357,7 +360,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻 `dnews-feedback.service`，运行用户 `aidaily` | 机器可被擦掉重建，`scripts/bootstrap-feedback.sh` 幂等 |
 | 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
 | 配置与密钥 | config.json（不含凭据）放私有 S3 `config/config.json`；Discord 凭据与 LLM key 放已有的 `common_secret` | 镜像不含 `config.json` 与 `.env`；不新建 Secrets Manager 密钥 |
-| 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC |
+| 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC。fetch 用 `fetch_interval_minutes` 时渲染成 `FetchSchedule`（`rate(...)`，不带时区），用 `fetch_cron` 时渲染成 `FetchSchedule1…`（`cron(...)`，带同一时区，Scheduler 名 `ai-daily-fetch-N`）；两种模式切换时 CloudFormation 删旧建新 |
 | 部署 | 合并到 `main` 后 GitHub Actions（OIDC）构建 ARM64 镜像并部署 `ai-daily-app` 栈 | 管理员栈 `ai-daily-ci` 一次性部署；部署角色不含 IAM 管理权限 |
 
 要点：
@@ -409,7 +412,7 @@ Fargate 任务失败 → 应用把 traceback 与 `❌` 行打进同一个日志�
 
 由 `scripts/_gen_units.py` 完成：
 
-- `fetch_interval_minutes` → `OnActiveSec` + `OnUnitActiveSec`（间隔触发，跟随上次完成时间）
+- `fetch_interval_minutes` → `OnActiveSec` + `OnUnitActiveSec`（间隔触发，跟随上次完成时间）；`fetch_cron` → `OnCalendar`（与 `push_cron` 同一套转换与时区，模板里的触发行由 `{{FETCH_TIMER_LINES}}` 占位）
 - `push_cron` → `OnCalendar`（日历触发，按指定时刻）。设置了 `timezone_hours` 时渲染成带时区后缀的形式，如 UTC+8 → `*-*-* 08:00:00 Etc/GMT-8`（IANA 的 `Etc/GMT` 符号与常规相反），偏移为 0 → `UTC`。应用按 `timezone_hours` 解释 `push_cron`（早/晚报判定依赖它），若 `OnCalendar` 不带时区，systemd 会按服务器系统时区（AWS 默认 UTC）触发，早/晚报会互换。时区后缀要求服务器 systemd 支持日历表达式带时区、且装有 tzdata。部署前可用 `systemd-analyze calendar '*-*-* 08:00:00 Etc/GMT-8'` 验证表达式；部署后用 `systemctl list-timers 'dnews-*'`（install.sh 结尾会打印）核对下次触发时间
 - `timezone_hours` 不是 -12~14 的整数（如 5.5）时 install 阶段直接报错（`Etc/GMT` 只有整点偏移）
 - 不支持的 cron 语法（范围、列表、`*/N` 在 minute/hour、非 `*` 的 day/month/dow）在 install 阶段直接报错

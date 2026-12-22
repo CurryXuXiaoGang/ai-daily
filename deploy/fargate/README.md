@@ -163,6 +163,7 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 
   `check_config.py` 查的是：文件是合法 JSON 且含 `schedule`、`sources`、`schedule.fetch_lookback_minutes` 不超过 1440、`sources.base_opml` 找得到、`schedule` 能渲染成部署用的调度、订阅源能合并。LLM 密钥、S3 权限不在检查范围内。改完确认生效，见下面的"确认最近一轮抓取"。
 - **改调度**（`schedule`）：更新 `config.aws.json`，重新上传到 S3：`aws s3 cp config.aws.json s3://<StateBucketName>/config/config.json`，再 `gh workflow run deploy-fargate`（调度由部署时渲染，改了必须重新部署）。
+- **改成每天抓一次再推送**（spec 004）：`schedule` 里删掉 `fetch_interval_minutes`，加 `"fetch_cron": ["30 7 * * *"]`（按 `timezone_hours` 解释），`push_cron` 留 `["0 8 * * *"]`，需要时加 `"immediate_push_enabled": false` 关掉即时推送。**先合并并部署带 `fetch_cron` 的代码，再上传配置、重新部署调度**，反过来旧代码读不到 `fetch_interval_minutes` 会 `KeyError`。抓取要在推送前跑完（早报不等抓取），用上面的 `last_fetch_round.py` 看那一轮的耗时再调 `fetch_cron`。当天那一轮抓取失败，前一天的条目拿不回来（次日窗口只回看 24 小时），要当天手动补跑一次抓取任务。
 - **改其他配置**：同上更新 S3 对象；Fargate 下一次任务自动拉取生效；Lightsail 上重新拉取并重启：
 
   ```bash

@@ -101,7 +101,7 @@ flowchart TB
 
 **调度说明**
 
-- `dnews-fetch.service`（默认每 60 分钟）：抓取 RSS → 评分 → 命中 ≥90 分立即推送
+- `dnews-fetch.service`（默认每 60 分钟，配了 `fetch_cron` 则每天固定时刻）：抓取 RSS → 评分 → 命中 ≥90 分立即推送
 - `dnews-push.service`（按 `push_cron`）：生成 digest 推送；当天最早一次额外触发 GitHub / HN / 跨板块洞察
 
 
@@ -314,8 +314,10 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟。必填，没有内置默认值（`config.json.example` 里是 60） |
-| `fetch_lookback_minutes` | number | 回看窗口（分钟）：抓取时只收发布时间在最近这么多分钟内的条目，逐条判断，一条过期不影响订阅里的其他条目；小于 `fetch_interval_minutes` 时按后者处理。默认 120，`config.json.example` 里是 1440，这样时间戳只有日期的订阅源和更新有延迟的订阅源也能被收进来，已入库的条目靠链接去重。**上限 1440**：去重只读当天和前一天的抓取文件，设得更大时抓取任务启动即报错 |
+| `fetch_interval_minutes` | number | RSS 抓取间隔，单位分钟。与 `fetch_cron` 二选一（两个都配或都没配，启动与部署都会报错），没有内置默认值（`config.json.example` 里是 60） |
+| `fetch_cron` | array | 按固定时刻抓取的 cron 表达式数组，如 `["30 7 * * *"]`（每天 07:30 抓一次）。格式与限制同 `push_cron`，按 `timezone_hours` 解释；与 `fetch_interval_minutes` 二选一。没有固定间隔，回看窗口按 1440 处理。**不支持 `loop` 模式**。早报不等抓取，要让它读到当天数据，抓取时刻得比 `push_cron` 早到能跑完 |
+| `immediate_push_enabled` | boolean | 默认 `true`。设为 `false` 时抓取任务不生成、不发送即时推送，热点照常评分入库，进下一期汇总推送 |
+| `fetch_lookback_minutes` | number | 回看窗口（分钟）：抓取时只收发布时间在最近这么多分钟内的条目，逐条判断，一条过期不影响订阅里的其他条目；小于 `fetch_interval_minutes` 时按后者处理（用 `fetch_cron` 时按 1440）。默认 120，`config.json.example` 里是 1440，这样时间戳只有日期的订阅源和更新有延迟的订阅源也能被收进来，已入库的条目靠链接去重。**上限 1440**：去重只读当天和前一天的抓取文件，设得更大时抓取任务启动即报错 |
 | `immediate_push_max_age_minutes` | number | 只有发布时间距抓取不超过这么多分钟的热点才触发即时推送，更早发布的热点照常入库、进下一期汇总推送；发布时间未知的按新鲜处理（默认120分钟）。把 `fetch_lookback_minutes` 调大时，它保证迟到才抓到的旧热点不会被当成快讯 |
 | `push_cron` | array | 定时推送的 cron 表达式数组，支持多个时间点。**当天最早那次推送**自动作为「早报」触发 GitHub / Hacker News / 跨板块洞察三段；其余时段为默认 RSS digest。若只配置一条 cron,则每次推送都视为早报 |
 | `timezone_hours` | number | 时区偏移小时数（-12~14 的整数，8 = UTC+8 北京时间），用于时间显示和 `push_cron` 的解释。systemd 部署时会把它写进定时器，无需调整服务器系统时区；省略则全部跟随系统时区 |
@@ -538,7 +540,7 @@ uv run python -m src.main fetch        # 只跑 RSS fetch
 <details>
 <summary><b>抓取频率会不会被 RSS 站点封禁？</b></summary>
 
-按 `schedule.fetch_interval_minutes` 轮询（示例配置为 60 分钟），远低于大多数 RSS 服务的速率限制。`fetch.max_workers` 控制并发（默认 10），对单个站点的压力可忽略。
+按 `schedule.fetch_interval_minutes` 轮询（示例配置为 60 分钟；配 `fetch_cron` 则每天按指定时刻抓取），远低于大多数 RSS 服务的速率限制。`fetch.max_workers` 控制并发（默认 10），对单个站点的压力可忽略。
 
 </details>
 

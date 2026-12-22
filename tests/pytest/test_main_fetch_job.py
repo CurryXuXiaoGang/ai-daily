@@ -131,6 +131,73 @@ class TestLookbackWindow:
         assert [e["title"] for e in to_push] == ["late article"]
 
 
+def _daily_config(sample_config, lookback_minutes=120):
+    schedule = sample_config["schedule"]
+    del schedule["fetch_interval_minutes"]
+    schedule["fetch_cron"] = ["30 7 * * *"]
+    schedule["fetch_lookback_minutes"] = lookback_minutes
+    return sample_config
+
+
+class TestDailyCronFetch:
+    @pytest.mark.asyncio
+    async def test_window_is_a_full_day_whatever_the_configured_lookback(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _daily_config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.feed(
+            "Blog",
+            [
+                ("last evening", "https://a.test/1", now - timedelta(hours=20)),
+                ("day before", "https://a.test/2", now - timedelta(hours=30)),
+            ],
+        )
+
+        await h.run(now=now)
+
+        assert h.saved_titles() == ["last evening"]
+
+    @pytest.mark.asyncio
+    async def test_an_entry_stored_by_yesterdays_run_is_not_stored_again_when_todays_run_starts_earlier(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        config = _daily_config(sample_config)
+        h = FetchJobHarness(tmp_path, monkeypatch, config)
+        tz = timezone(timedelta(hours=config["schedule"]["timezone_hours"]))
+        today_run = datetime.now(tz).replace(hour=7, minute=29, second=0, microsecond=0)
+        yesterday_run = today_run - timedelta(days=1) + timedelta(minutes=1)
+        h.feed(
+            "Blog",
+            [("news", "https://a.test/1", yesterday_run - timedelta(seconds=30))],
+        )
+
+        await h.run(now=yesterday_run)
+        await h.run(now=today_run)
+
+        assert h.saved_by_day() == {yesterday_run.date().isoformat(): ["news"]}
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("keep", ["both", "neither"])
+    async def test_exactly_one_of_fetch_cron_and_interval_must_be_configured(
+        self, tmp_path, monkeypatch, sample_config, keep
+    ):
+        config = _daily_config(sample_config)
+        if keep == "both":
+            config["schedule"]["fetch_interval_minutes"] = 60
+        else:
+            del config["schedule"]["fetch_cron"]
+        h = FetchJobHarness(tmp_path, monkeypatch, config)
+        now = datetime.now(timezone.utc)
+        h.feed("Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
+
+        with pytest.raises(ValueError, match="fetch_cron.*fetch_interval_minutes"):
+            await h.run(now=now)
+
+        assert h.saved_titles() == []
+
+
 class TestImmediatePushFreshness:
     @pytest.mark.asyncio
     async def test_only_fresh_hot_entries_trigger_immediate_push(
@@ -210,6 +277,42 @@ class TestImmediatePushFreshness:
         await h.run()
 
         assert h.immediate_push_inputs == [["undated news"]]
+
+
+class TestImmediatePushSwitch:
+    @pytest.mark.asyncio
+    async def test_disabled_immediate_push_keeps_the_hot_entry_for_the_next_digest(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        config = _config(sample_config)
+        config["schedule"]["immediate_push_enabled"] = False
+        h = FetchJobHarness(tmp_path, monkeypatch, config)
+        now = datetime.now(timezone.utc)
+        h.feed("Anthropic", [("fresh news", "https://a.test/1", now - timedelta(minutes=30))])
+        h.scores = {"fresh news": 95}
+
+        await h.run(now=now)
+
+        assert h.immediate_push_inputs == []
+        assert h.platform_sends == []
+        assert list(h.data_dir.glob("notify-*")) == []
+        to_push, _ = collect_entries_for_push(
+            last_push_time=now - timedelta(hours=2),
+            min_score=config["filter"]["min_score"],
+            now=now,
+        )
+        assert [e["title"] for e in to_push] == ["fresh news"]
+
+    @pytest.mark.asyncio
+    async def test_enabled_by_default(self, tmp_path, monkeypatch, sample_config):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.feed("Anthropic", [("fresh news", "https://a.test/1", now - timedelta(minutes=30))])
+        h.scores = {"fresh news": 95}
+
+        await h.run(now=now)
+
+        assert h.immediate_push_inputs == [["fresh news"]]
 
 
 class TestSourceHealthRecord:

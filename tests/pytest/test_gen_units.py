@@ -39,6 +39,10 @@ class TestCronToOnCalendar:
 
 
 def _render_push_timer(tmp_path, monkeypatch, schedule):
+    return _render_unit(tmp_path, monkeypatch, schedule, "dnews-push.timer")
+
+
+def _render_unit(tmp_path, monkeypatch, schedule, unit):
     project = tmp_path / "proj"
     shutil.copytree(REPO_ROOT / "systemd", project / "systemd")
     (project / "config.json").write_text(json.dumps({"schedule": schedule}))
@@ -56,7 +60,42 @@ def _render_push_timer(tmp_path, monkeypatch, schedule):
         ],
     )
     assert _gen_units.main() == 0
-    return (out / "dnews-push.timer").read_text()
+    return (out / unit).read_text()
+
+
+class TestRenderedFetchTimer:
+    PUSH = ["0 8 * * *"]
+
+    def test_fetch_cron_becomes_a_timezoned_calendar_trigger(self, tmp_path, monkeypatch):
+        text = _render_unit(
+            tmp_path,
+            monkeypatch,
+            {"fetch_cron": ["30 7 * * *"], "push_cron": self.PUSH, "timezone_hours": 8},
+            "dnews-fetch.timer",
+        )
+
+        assert "OnCalendar=*-*-* 07:30:00 Etc/GMT-8\n" in text
+        assert "OnActiveSec" not in text and "OnUnitActiveSec" not in text
+
+    def test_interval_keeps_the_interval_trigger(self, tmp_path, monkeypatch):
+        text = _render_unit(
+            tmp_path,
+            monkeypatch,
+            {"fetch_interval_minutes": 60, "push_cron": self.PUSH, "timezone_hours": 8},
+            "dnews-fetch.timer",
+        )
+
+        assert "OnActiveSec=1s\nOnUnitActiveSec=60min\n" in text
+        assert "OnCalendar" not in text
+
+    def test_both_or_neither_aborts_render(self, tmp_path, monkeypatch):
+        with pytest.raises(ValueError, match="fetch_cron.*fetch_interval_minutes"):
+            _render_unit(
+                tmp_path,
+                monkeypatch,
+                {"fetch_cron": ["30 7 * * *"], "fetch_interval_minutes": 60, "push_cron": self.PUSH},
+                "dnews-fetch.timer",
+            )
 
 
 class TestRenderedPushTimer:
