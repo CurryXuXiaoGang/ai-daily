@@ -26,6 +26,7 @@ from llm import (
     _fetch_secret,
     call_llm,
     check_llm_available,
+    compose_digest,
     generate_immediate_push,
     score_batch,
 )
@@ -58,6 +59,45 @@ class TestLoadPrompt:
 
         result = load_prompt(str(prompt_file), greeting="Hi", name="Alice", count=5)
         assert result == "Hi Alice, you have 5 messages"
+
+    @pytest.mark.parametrize("order", [("entries", "context"), ("context", "entries")])
+    def test_load_prompt_leaves_placeholder_text_inside_a_value_alone(
+        self, temp_dir, order
+    ):
+        prompt_file = temp_dir / "test.txt"
+        prompt_file.write_text("ARTICLES: {entries}\nCONTEXT: {context}")
+        values = {"entries": "RAG recipe: answer from {context}", "context": "HISTORY"}
+
+        result = load_prompt(str(prompt_file), **{key: values[key] for key in order})
+
+        assert result == "ARTICLES: RAG recipe: answer from {context}\nCONTEXT: HISTORY"
+
+    @pytest.mark.asyncio
+    async def test_compose_digest_sends_article_text_that_looks_like_a_placeholder_unchanged(
+        self,
+    ):
+        article = {
+            "title": "Prompt templates for RAG",
+            "link": "https://example.com/rag",
+            "content": "Use the template: Answer from {context} and {user_preferences}",
+        }
+        config = {"prompts": {"digest": "prompts/digest.md"}}
+
+        with patch("llm.call_llm", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = "ok"
+            await compose_digest(
+                [article],
+                [{"title": "HISTORY-MARKER", "score": 70}],
+                config,
+                recent_push_context="RECENT-MARKER",
+                user_preferences="PREFS-MARKER",
+            )
+
+        prompt = mock_call.call_args.args[0]
+        assert "Answer from {context} and {user_preferences}" in prompt
+        assert prompt.count("HISTORY-MARKER") == 1
+        assert prompt.count("RECENT-MARKER") == 1
+        assert prompt.count("PREFS-MARKER") == 1
 
 
 class TestParseLlmJsonResponse:
