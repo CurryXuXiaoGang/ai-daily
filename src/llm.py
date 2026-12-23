@@ -848,8 +848,8 @@ def parse_immediate_push_with_metadata(
     if meta and meta.get("title"):
         return body, {"title": meta["title"], "profile": "hotspot"}
 
-    # 兼容旧格式:从正文一级标题提取
-    text = llm_output if meta else strip_unparsed_frontmatter(llm_output)
+    # 兼容旧格式:从正文一级标题提取;frontmatter 合法但没有可用 title 时,这块也要切掉
+    text = body if meta else strip_unparsed_frontmatter(llm_output)
     match = re.search(r"^\s*#\s+(.+?)\s*\n(.*)$", text, re.DOTALL | re.MULTILINE)
     if match:
         return match.group(2).rstrip(), {
