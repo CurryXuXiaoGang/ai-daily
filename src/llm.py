@@ -859,9 +859,10 @@ def parse_immediate_push_with_metadata(
     if title:
         return body, {"title": title, "profile": "hotspot"}
 
-    # 兼容旧格式:从正文一级标题提取;frontmatter 合法但没有可用 title 时,这块也要切掉
+    # 兼容旧格式:从正文一级标题提取;frontmatter 合法但没有可用 title 时,这块也要切掉。
+    # 只认正文开头的标题:不带 MULTILINE,否则代码块里的 `# 注释` 会被当成标题,它前面的内容全丢
     text = body if meta else strip_unparsed_frontmatter(llm_output)
-    match = re.search(r"^\s*#\s+(.+?)\s*\n(.*)$", text, re.DOTALL | re.MULTILINE)
+    match = re.search(r"^\s*#\s+(.+?)\s*\n(.*)$", text, re.DOTALL)
     if match:
         return match.group(2).rstrip(), {
             "title": match.group(1).strip(),
