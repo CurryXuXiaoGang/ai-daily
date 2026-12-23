@@ -31,9 +31,10 @@ def load_prompt(prompt_path: str, **kwargs) -> str:
         "}}", "\x00RIGHT_BRACE\x00"
     )
 
-    # 替换变量
-    for key, value in kwargs.items():
-        template = template.replace(f"{{{key}}}", str(value))
+    # 一次扫描替换：逐个键替换会把文章里字面的 {context} 之类当成后面键的占位符再展开
+    if kwargs:
+        placeholder = re.compile("|".join(re.escape(f"{{{key}}}") for key in kwargs))
+        template = placeholder.sub(lambda m: str(kwargs[m.group(0)[1:-1]]), template)
 
     # 恢复 {{ 和 }}
     template = template.replace("\x00LEFT_BRACE\x00", "{").replace(
