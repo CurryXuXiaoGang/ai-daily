@@ -148,7 +148,7 @@ async def _fetch_nitter_content(url: str, timeout: int) -> bytes:
 async def _fetch_aiohttp_content(
     url: str, timeout: int, session: aiohttp.ClientSession = None
 ) -> str:
-    """普通 RSS 源：aiohttp + 浏览器 UA"""
+    """普通 RSS 源：aiohttp + 浏览器 UA；正文里的坏字节替换掉，不让整个源整轮失败"""
     client_timeout = aiohttp.ClientTimeout(total=timeout)
 
     if session is not None:
@@ -157,7 +157,7 @@ async def _fetch_aiohttp_content(
         ) as resp:
             if resp.status != 200:
                 raise FeedHTTPError(resp.status)
-            return await resp.text()
+            return await resp.text(errors="replace")
 
     async with aiohttp.ClientSession() as sess:
         async with sess.get(
@@ -165,7 +165,7 @@ async def _fetch_aiohttp_content(
         ) as resp:
             if resp.status != 200:
                 raise FeedHTTPError(resp.status)
-            return await resp.text()
+            return await resp.text(errors="replace")
 
 
 async def fetch_single_feed_async(
