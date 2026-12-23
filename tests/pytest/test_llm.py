@@ -1070,6 +1070,37 @@ class TestParseImmediatePushFrontmatterWithoutTitle:
         assert metadata == {"title": title, "profile": "hotspot"}
 
 
+class TestParseImmediatePushLegacyHeadingOnlyAtStart:
+    """旧式 `# ` 标题只认正文开头；正文中间的 `# ` 行（如代码块里的 shell 注释）不是标题，不能把它前面的内容吃掉"""
+
+    DEFAULT_TITLE = "🚨 AI Daily 快讯 | 2026-12-23 08:00"
+    BODY = "## 🔥 Claude 发布新 CLI\n**来源**: X\n\n- 安装：\n\n```bash\n# 安装\nnpm i -g foo\n```"
+
+    def test_hash_comment_in_code_block_is_not_a_title(self):
+        body, metadata = parse_immediate_push_with_metadata(
+            self.BODY, self.DEFAULT_TITLE
+        )
+
+        assert body == self.BODY
+        assert metadata == {"title": self.DEFAULT_TITLE, "profile": "hotspot"}
+
+    def test_hash_comment_in_code_block_is_kept_when_frontmatter_has_no_title(self):
+        body, metadata = parse_immediate_push_with_metadata(
+            f"---\nsummary: 别的字段\n---\n\n{self.BODY}\n", self.DEFAULT_TITLE
+        )
+
+        assert body == self.BODY
+        assert metadata == {"title": self.DEFAULT_TITLE, "profile": "hotspot"}
+
+    def test_legacy_heading_after_blank_lines_is_still_the_title(self):
+        body, metadata = parse_immediate_push_with_metadata(
+            "\n\n# 旧式标题\n\n## 🔥 事件\n正文", self.DEFAULT_TITLE
+        )
+
+        assert body == "## 🔥 事件\n正文"
+        assert metadata == {"title": "旧式标题", "profile": "hotspot"}
+
+
 class TestScoreBatch:
     """测试批量评分"""
 
