@@ -129,6 +129,28 @@ async def test_source_that_only_sometimes_fails_is_not_silent(
 
 
 @pytest.mark.asyncio
+async def test_report_still_prints_when_the_last_record_was_cut_off_mid_character(
+    sample_config, record, tmp_path, capsys
+):
+    for n in (2, 1, 0):
+        record(days_ago(n), [failed("Broken Blog"), ok("Quiet Blog", 0)])
+    # 同步被打断：当天最后一轮只写了一半，停在"机"这个汉字的第一个字节后面
+    scratch = tmp_path / "scratch.jsonl"
+    append_source_health(str(scratch), NOW, [ok("机器之心", 1)])
+    full = scratch.read_bytes().rstrip(b"\n")
+    with open(get_health_file(TODAY), "ab") as f:
+        f.write(full[: full.index("机".encode()) + 1])
+
+    rc = await cmd_silent_sources(sample_config, now=NOW)
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert out.index("每轮都失败") < out.index("Broken Blog") < out.index("成功但没产出")
+    assert out.index("成功但没产出") < out.index("Quiet Blog")
+    assert "机器之心" not in out
+
+
+@pytest.mark.asyncio
 async def test_command_is_read_only_and_sends_nothing(
     sample_config, record, tmp_path, monkeypatch, capsys
 ):
