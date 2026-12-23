@@ -225,14 +225,7 @@ def parse_time_to_local(time_str: str, config: Dict = None) -> Optional[datetime
 
 def read_entries(filepath: str) -> List[Dict]:
     """读取fetch文件，返回entries列表"""
-    path = Path(filepath)
-    if not path.exists():
-        return []
-
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    return data.get("entries", [])
+    return read_fetch_data(filepath).get("entries", [])
 
 
 def read_fetch_data(filepath: str) -> Dict:
