@@ -26,7 +26,7 @@ class FeishuPlatform(PushPlatform):
 
     async def send(self, content: str, title: str = None, metadata: Dict = None):
         """发送到飞书（忽略 metadata）"""
-        chunks = self._split_content(content, limit=8000)
+        chunks = self._split_content(content, limit=8000)  # 卡片 markdown 元素上限
 
         async with aiohttp.ClientSession() as session:
             for chunk in chunks:
@@ -68,25 +68,3 @@ class FeishuPlatform(PushPlatform):
                 },
             },
         }
-
-    def _split_content(self, content: str, limit: int = 8000) -> list:
-        """飞书卡片消息 markdown 元素限制 8000 字符"""
-        if len(content) <= limit:
-            return [content]
-
-        chunks = []
-        lines = content.split("\n")
-        current = ""
-
-        for line in lines:
-            if len(current) + len(line) + 1 > limit:
-                if current:
-                    chunks.append(current)
-                current = line
-            else:
-                current += "\n" + line if current else line
-
-        if current:
-            chunks.append(current)
-
-        return chunks
