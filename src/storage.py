@@ -1,6 +1,7 @@
 """数据存储模块 - JSON文件读写"""
 
 import json
+import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -243,14 +244,20 @@ def read_fetch_data(filepath: str) -> Dict:
 
 
 def save_fetch_file(filepath: str, meta: Dict, entries: List[Dict]):
-    """保存fetch文件（JSON格式）"""
+    """保存fetch文件（JSON格式）；先写临时文件再换名，写到一半失败时目标文件保持原样"""
     path = Path(filepath)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     data = {"meta": meta, "entries": entries}
 
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def append_entries(filepath: str, new_entries: List[Dict], meta: Dict = None):
