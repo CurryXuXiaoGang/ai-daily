@@ -47,6 +47,7 @@ class FetchJobHarness:
         self.data_dir = tmp_path / "news-data"
         self.responses = {}
         self.scores = {}
+        self.scored_titles = []
         self.immediate_push_inputs = []
         self.platform_sends = []
 
@@ -73,6 +74,7 @@ class FetchJobHarness:
             return response
 
         async def fake_score(entries, llm_config, user_preferences=""):
+            self.scored_titles.extend(e["title"] for e in entries)
             scored = [
                 {
                     **e,
