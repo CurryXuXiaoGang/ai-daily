@@ -18,13 +18,14 @@ def html_to_markdown(html: str, base_url: str = "") -> str:
     if base_url:
 
         def replace_rel_link(m):
-            prefix, path, suffix = m.groups()
+            prefix, path = m.groups()
             if path.startswith(("http://", "https://", "data:")):
                 return m.group(0)
-            abs_url = urljoin(base_url, path)
-            return f"{prefix}{abs_url}{suffix}"
+            return f"{prefix}{urljoin(base_url, path)}"
 
-        markdown = re.sub(r"(!?\[.*?\]\()(.*?)(\))", replace_rel_link, markdown)
+        # 只认 `](目标`：外层链接包着图片（`[![](img)](url)`）或链接文字跨行时，
+        # 带上 `[文字` 一起匹配会把外层链接漏掉
+        markdown = re.sub(r"(\]\()([^)\s]*)", replace_rel_link, markdown)
 
     # 后处理优化
     # 1. 直接匹配移除 xgo.ing 推广链接

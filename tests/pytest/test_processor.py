@@ -55,6 +55,36 @@ class TestHtmlToMarkdown:
         result = html_to_markdown(html, base_url="https://example.com")
         assert "https://example.com/images/logo.png" in result
 
+    def test_relative_link_wrapping_an_image_is_resolved(self):
+        html = '<a href="/post/1"><img src="/img/cover.png" alt="cover"></a>'
+        result = html_to_markdown(html, base_url="https://example.com/feed")
+        assert result == (
+            "[![cover](https://example.com/img/cover.png)]"
+            "(https://example.com/post/1)"
+        )
+
+    def test_relative_link_with_multiline_text_is_resolved(self):
+        html = '<a href="/post/1"><h3>Title</h3><p>Summary</p></a>'
+        result = html_to_markdown(html, base_url="https://example.com/feed")
+        assert result.endswith("](https://example.com/post/1)")
+        assert "(/post/1)" not in result
+
+    def test_link_title_is_kept_when_resolving(self):
+        html = '<a href="/post/1" title="Read">more</a>'
+        result = html_to_markdown(html, base_url="https://example.com")
+        assert result == '[more](https://example.com/post/1 "Read")'
+
+    def test_relative_link_with_parentheses_in_path_is_resolved(self):
+        html = '<a href="/wiki/Foo_(bar)">Foo</a> tail'
+        result = html_to_markdown(html, base_url="https://example.com")
+        assert result == "[Foo](https://example.com/wiki/Foo_(bar)) tail"
+
+    def test_non_http_targets_are_left_alone(self):
+        html = '<a href="mailto:a@b.co">mail</a> <img src="data:image/png;base64,AAAA">'
+        result = html_to_markdown(html, base_url="https://example.com")
+        assert "[mail](mailto:a@b.co)" in result
+        assert "(data:image/png;base64,AAAA)" in result
+
     def test_absolute_link_unchanged(self):
         html = '<a href="https://other.com/page">Link</a>'
         result = html_to_markdown(html, base_url="https://example.com")
