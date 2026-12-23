@@ -22,7 +22,16 @@ class DiscordPlatform(PushPlatform):
             return False
         api_key_name = config.get("apiKeyName", "DISCORD_WEBHOOK_URL")
         webhook = os.environ.get(api_key_name, "")
-        return bool(webhook and webhook.startswith("https://discord.com/api/webhooks/"))
+        if not webhook:
+            print(f"⚠️ Discord 推送已启用，但环境变量 {api_key_name} 未设置，已跳过")
+            return False
+        if not webhook.startswith("https://discord.com/api/webhooks/"):
+            print(
+                f"⚠️ Discord 推送已启用，但环境变量 {api_key_name} 的值不是 "
+                "https://discord.com/api/webhooks/ 开头的地址，已跳过"
+            )
+            return False
+        return True
 
     async def send(self, content: str, title: str = None, metadata: Dict = None):
         """发送到Discord（忽略 metadata）"""
