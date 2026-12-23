@@ -95,6 +95,13 @@ class TestReadWriteEntries:
         entries = read_entries("nonexistent.json")
         assert entries == []
 
+    def test_read_entries_empty_file(self, temp_dir):
+        # 保存被打断可能留下 0 字节文件；和 read_fetch_data 一样按没有条目处理
+        filepath = temp_dir / "fetch-2024-01-15.json"
+        filepath.touch()
+
+        assert read_entries(str(filepath)) == []
+
     def test_read_fetch_data(self, sample_fetch_json):
         data = read_fetch_data(sample_fetch_json)
         assert "meta" in data

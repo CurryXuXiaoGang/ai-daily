@@ -328,6 +328,24 @@ class TestSameLinkInTwoFeeds:
         assert h.immediate_push_inputs == [["hot news"]]
 
 
+class TestEmptyFetchFile:
+    """抓取文件保存被打断，留下一个 0 字节的当天文件"""
+
+    @pytest.mark.asyncio
+    async def test_the_round_still_saves_new_entries(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime(2026, 12, 23, 6, 0, tzinfo=timezone.utc)
+        h.feed("Blog", [("news", "https://a.test/1", now - timedelta(hours=1))])
+        h.data_dir.mkdir()
+        (h.data_dir / "fetch-2026-12-23.json").touch()
+
+        await h.run(now=now)
+
+        assert h.saved_titles() == ["news"]
+
+
 class TestImmediatePushSwitch:
     @pytest.mark.asyncio
     async def test_disabled_immediate_push_keeps_the_hot_entry_for_the_next_digest(
