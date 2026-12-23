@@ -321,7 +321,7 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 frontmatter 本身不是合法 YAML 时（例如标题里夹了没转义的引号），`parse_digest_with_metadata` / `parse_insights_with_metadata` / `parse_immediate_push_with_metadata` 取不到 metadata，标题与导语退回默认值；正文通过 `markdown_utils.strip_unparsed_frontmatter` 去掉开头那块解析不了的 `---` 块，不让原始 YAML 进推送。只认首行形如 `key:` 的块，正文自己用 `---` 分隔的写法原样保留。
 
-即时推送的 frontmatter 是合法 YAML、但 `title` 为空或缺失时，`parse_immediate_push_with_metadata` 同样不把这块带进正文：旧式 `# ` 标题兜底在切掉 frontmatter 的正文上跑，取不到标题就用调用方给的默认标题。`title` 只有是非空白字符串才采用；YAML 解析成非字符串的值（`title: 2026`、`true`、日期、列表）或全是空白，一律按没有 title 处理，不做 `str()` 转换（`True`、`['甲', '乙']` 这类转出来的不是标题），否则 `main.py` 里 `"🚨 AI Daily 快讯 | " + metadata["title"]` 会 `TypeError`。带引号的 `title: "2026"` 本来就是字符串，照常采用。
+即时推送的 frontmatter 是合法 YAML、但 `title` 为空或缺失时，`parse_immediate_push_with_metadata` 同样不把这块带进正文：旧式 `# ` 标题兜底在切掉 frontmatter 的正文上跑，取不到标题就用调用方给的默认标题。兜底只认正文开头的那一行 `# ` 标题（前面可以有空行）；正文中间的 `# ` 行（如代码块里的 shell 注释）不是标题，否则它前面的内容会被整段丢掉。`title` 只有是非空白字符串才采用；YAML 解析成非字符串的值（`title: 2026`、`true`、日期、列表）或全是空白，一律按没有 title 处理，不做 `str()` 转换（`True`、`['甲', '乙']` 这类转出来的不是标题），否则 `main.py` 里 `"🚨 AI Daily 快讯 | " + metadata["title"]` 会 `TypeError`。带引号的 `title: "2026"` 本来就是字符串，照常采用。
 
 晚报 / 早报的 `parse_digest_with_metadata` / `parse_insights_with_metadata` 对 `title` 用同一条规则（三个解析函数共用 `_frontmatter_title`）：不是非空白字符串就用默认标题（晚报 `🌙 AI Daily 晚报 | {date}`，早报 `📰 AI Daily 每日精选 | {date}`），否则 `main.py` 里 `"📰 AI Daily 每日精选 | " + metadata["title"]`（晚报、早报各一处）会 `TypeError`，整份汇总推送发不出去、推送文件也不落盘。
 
