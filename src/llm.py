@@ -14,6 +14,7 @@ from src.markdown_utils import (
     normalize_str_list,
     parse_frontmatter,
     strip_outer_code_fence,
+    strip_unparsed_frontmatter,
 )
 
 
@@ -800,7 +801,7 @@ def parse_insights_with_metadata(llm_output: str, date: str) -> Tuple[str, Dict]
     profile / date。缺失字段补默认值。
     """
     meta, body = parse_frontmatter(llm_output)
-    insights_md = body if meta else llm_output
+    insights_md = body if meta else strip_unparsed_frontmatter(llm_output)
 
     metadata = {
         "title": meta.get("title") or f"📰 AI Daily 每日精选 | {date}",
@@ -822,7 +823,7 @@ def parse_digest_with_metadata(llm_output: str, date: str) -> Tuple[str, Dict]:
     无 frontmatter 时回退到 "🌙 AI Daily 晚报 | {date}" 标题。
     """
     meta, body = parse_frontmatter(llm_output)
-    digest_md = body if meta else llm_output
+    digest_md = body if meta else strip_unparsed_frontmatter(llm_output)
 
     metadata = {
         "title": meta.get("title") or f"🌙 AI Daily 晚报 | {date}",
@@ -848,11 +849,12 @@ def parse_immediate_push_with_metadata(
         return body, {"title": meta["title"], "profile": "hotspot"}
 
     # 兼容旧格式:从正文一级标题提取
-    match = re.search(r"^\s*#\s+(.+?)\s*\n(.*)$", llm_output, re.DOTALL | re.MULTILINE)
+    text = llm_output if meta else strip_unparsed_frontmatter(llm_output)
+    match = re.search(r"^\s*#\s+(.+?)\s*\n(.*)$", text, re.DOTALL | re.MULTILINE)
     if match:
         return match.group(2).rstrip(), {
             "title": match.group(1).strip(),
             "profile": "hotspot",
         }
 
-    return llm_output, {"title": default_title, "profile": "hotspot"}
+    return text, {"title": default_title, "profile": "hotspot"}

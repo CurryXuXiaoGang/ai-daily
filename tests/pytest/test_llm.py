@@ -29,6 +29,7 @@ from llm import (
     compose_digest,
     generate_immediate_push,
     parse_digest_with_metadata,
+    parse_immediate_push_with_metadata,
     parse_insights_with_metadata,
     score_batch,
 )
@@ -924,6 +925,51 @@ class TestParseMetadataHighlights:
         _, metadata = parse(llm_output, "2026-12-23")
 
         assert metadata["highlights"] == ["第一条", "第三条"]
+
+
+class TestParseMetadataUnparseableFrontmatter:
+    """LLM 写的 frontmatter 不是合法 YAML（标题里夹了没转义的引号）时，推送正文里不带这块原文"""
+
+    BROKEN = (
+        "---\n"
+        'title: "Claude Code 上线 "/remote-control""\n'
+        'lead: "导语"\n'
+        "---\n"
+        "\n"
+        "### 1.事件\n"
+        "正文\n"
+    )
+
+    def test_digest_body_drops_the_broken_block(self):
+        body, metadata = parse_digest_with_metadata(self.BROKEN, "2026-12-23")
+
+        assert body == "### 1.事件\n正文"
+        assert metadata["title"] == "🌙 AI Daily 晚报 | 2026-12-23"
+
+    def test_insights_body_drops_the_broken_block(self):
+        body, metadata = parse_insights_with_metadata(self.BROKEN, "2026-12-23")
+
+        assert body == "### 1.事件\n正文"
+        assert metadata["title"] == "📰 AI Daily 每日精选 | 2026-12-23"
+
+    def test_immediate_push_body_drops_the_broken_block(self):
+        body, metadata = parse_immediate_push_with_metadata(
+            self.BROKEN, "🚨 AI Daily 快讯 | 2026-12-23 08:00"
+        )
+
+        assert body == "### 1.事件\n正文"
+        assert metadata == {
+            "title": "🚨 AI Daily 快讯 | 2026-12-23 08:00",
+            "profile": "hotspot",
+        }
+
+    def test_body_using_dividers_without_frontmatter_is_kept_whole(self):
+        llm_output = "---\n\n### 1.第一件事\n正文一\n\n---\n\n### 2.第二件事\n正文二\n"
+
+        body, metadata = parse_digest_with_metadata(llm_output, "2026-12-23")
+
+        assert body == llm_output
+        assert metadata["title"] == "🌙 AI Daily 晚报 | 2026-12-23"
 
 
 class TestScoreBatch:

@@ -15,6 +15,7 @@ __all__ = [
     "parse_frontmatter",
     "normalize_str_list",
     "strip_outer_code_fence",
+    "strip_unparsed_frontmatter",
 ]
 
 
@@ -80,6 +81,20 @@ def parse_frontmatter(text: str) -> Tuple[Dict, str]:
         return {}, text
 
     return meta, match.group(2).strip()
+
+
+_LEADING_KEY_RE = re.compile(r"[A-Za-z_][\w-]*[ \t]*:")
+
+
+def strip_unparsed_frontmatter(text: str) -> str:
+    """去掉开头那块解析不了的 frontmatter(LLM 在标题里夹了没转义的引号之类),其余原样返回。
+
+    只认首行形如 `key:` 的块;正文自己用 `---` 分隔的写法不动,宁可漏切也不丢正文。
+    """
+    match = _FRONTMATTER_RE.match(text.strip())
+    if not match or not _LEADING_KEY_RE.match(match.group(1).lstrip()):
+        return text
+    return match.group(2).strip()
 
 
 def normalize_str_list(value: Any) -> List[str]:
