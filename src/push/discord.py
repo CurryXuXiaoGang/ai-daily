@@ -27,7 +27,7 @@ class DiscordPlatform(PushPlatform):
     async def send(self, content: str, title: str = None, metadata: Dict = None):
         """发送到Discord（忽略 metadata）"""
         full_content = f"# {title}\n\n{content}" if title else content
-        chunks = self._split_content(full_content, limit=2000)
+        chunks = self._split_content(full_content, limit=2000)  # Discord 单条消息上限
 
         async with aiohttp.ClientSession() as session:
             for chunk in chunks:
@@ -36,25 +36,3 @@ class DiscordPlatform(PushPlatform):
                     if resp.status != 204:
                         text = await resp.text()
                         raise RuntimeError(f"Discord推送失败: {resp.status} - {text}")
-
-    def _split_content(self, content: str, limit: int = 2000) -> list:
-        """Discord限制2000字符，需要分割"""
-        if len(content) <= limit:
-            return [content]
-
-        chunks = []
-        lines = content.split("\n")
-        current = ""
-
-        for line in lines:
-            if len(current) + len(line) + 1 > limit:
-                if current:
-                    chunks.append(current)
-                current = line
-            else:
-                current += "\n" + line if current else line
-
-        if current:
-            chunks.append(current)
-
-        return chunks

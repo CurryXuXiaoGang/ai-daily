@@ -93,7 +93,8 @@ class TestDiscordPlatform:
             platform = DiscordPlatform(config)
             content = "你好" * 500
             chunks = platform._split_content(content, limit=100)
-            assert len(chunks) >= 1
+            assert len(chunks) == 10
+            assert all(len(c) <= 100 for c in chunks)
 
     @pytest.mark.asyncio
     async def test_send_success(self):
