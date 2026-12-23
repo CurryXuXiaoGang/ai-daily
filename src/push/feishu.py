@@ -21,8 +21,10 @@ class FeishuPlatform(PushPlatform):
         if not config.get("enabled", False):
             return False
         api_key_name = config.get("apiKeyName", "FEISHU_WEBHOOK_URL")
-        webhook = os.environ.get(api_key_name, "")
-        return bool(webhook)
+        if not os.environ.get(api_key_name, ""):
+            print(f"⚠️ 飞书推送已启用，但环境变量 {api_key_name} 未设置，已跳过")
+            return False
+        return True
 
     async def send(self, content: str, title: str = None, metadata: Dict = None):
         """发送到飞书（忽略 metadata）"""
