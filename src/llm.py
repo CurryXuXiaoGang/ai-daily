@@ -794,17 +794,26 @@ async def generate_trend_insights(
         return "", msg
 
 
+def _frontmatter_title(meta: Dict) -> Optional[str]:
+    """frontmatter 里的 title:非空白字符串才采用,其余(缺失 / 空 / 空白 / YAML 解析出的整数、布尔、日期、列表)返回 None。
+
+    下游(main.py)拿 title 拼推送标题,必须是 str。
+    """
+    title = meta.get("title")
+    return title if isinstance(title, str) and title.strip() else None
+
+
 def parse_insights_with_metadata(llm_output: str, date: str) -> Tuple[str, Dict]:
     """解析 insights LLM 输出,返回 (insights_md, metadata)。
 
     metadata 字段:title / excerpt / seotitle / seodescription / lead / highlights /
-    profile / date。缺失字段补默认值。
+    profile / date。缺失字段补默认值;title 不是非空白字符串时也用默认标题。
     """
     meta, body = parse_frontmatter(llm_output)
     insights_md = body if meta else strip_unparsed_frontmatter(llm_output)
 
     metadata = {
-        "title": meta.get("title") or f"📰 AI Daily 每日精选 | {date}",
+        "title": _frontmatter_title(meta) or f"📰 AI Daily 每日精选 | {date}",
         "excerpt": meta.get("excerpt", ""),
         "seotitle": meta.get("seotitle", ""),
         "seodescription": meta.get("seodescription", ""),
@@ -820,13 +829,13 @@ def parse_digest_with_metadata(llm_output: str, date: str) -> Tuple[str, Dict]:
     """解析 digest LLM 输出,返回 (digest_md, metadata)。
 
     metadata 字段:title / lead / highlights / profile / date。
-    无 frontmatter 时回退到 "🌙 AI Daily 晚报 | {date}" 标题。
+    无 frontmatter 或 title 不是非空白字符串时回退到 "🌙 AI Daily 晚报 | {date}" 标题。
     """
     meta, body = parse_frontmatter(llm_output)
     digest_md = body if meta else strip_unparsed_frontmatter(llm_output)
 
     metadata = {
-        "title": meta.get("title") or f"🌙 AI Daily 晚报 | {date}",
+        "title": _frontmatter_title(meta) or f"🌙 AI Daily 晚报 | {date}",
         "lead": meta.get("lead", ""),
         "highlights": normalize_str_list(meta.get("highlights")),
         "profile": "default",
@@ -846,8 +855,8 @@ def parse_immediate_push_with_metadata(
     """
     meta, body = parse_frontmatter(llm_output)
 
-    title = meta.get("title")
-    if isinstance(title, str) and title.strip():
+    title = _frontmatter_title(meta)
+    if title:
         return body, {"title": title, "profile": "hotspot"}
 
     # 兼容旧格式:从正文一级标题提取;frontmatter 合法但没有可用 title 时,这块也要切掉

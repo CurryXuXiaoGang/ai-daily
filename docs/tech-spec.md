@@ -323,6 +323,8 @@ frontmatter 本身不是合法 YAML 时（例如标题里夹了没转义的引�
 
 即时推送的 frontmatter 是合法 YAML、但 `title` 为空或缺失时，`parse_immediate_push_with_metadata` 同样不把这块带进正文：旧式 `# ` 标题兜底在切掉 frontmatter 的正文上跑，取不到标题就用调用方给的默认标题。`title` 只有是非空白字符串才采用；YAML 解析成非字符串的值（`title: 2026`、`true`、日期、列表）或全是空白，一律按没有 title 处理，不做 `str()` 转换（`True`、`['甲', '乙']` 这类转出来的不是标题），否则 `main.py` 里 `"🚨 AI Daily 快讯 | " + metadata["title"]` 会 `TypeError`。带引号的 `title: "2026"` 本来就是字符串，照常采用。
 
+晚报 / 早报的 `parse_digest_with_metadata` / `parse_insights_with_metadata` 对 `title` 用同一条规则（三个解析函数共用 `_frontmatter_title`）：不是非空白字符串就用默认标题（晚报 `🌙 AI Daily 晚报 | {date}`，早报 `📰 AI Daily 每日精选 | {date}`），否则 `main.py` 里 `"📰 AI Daily 每日精选 | " + metadata["title"]`（晚报、早报各一处）会 `TypeError`，整份汇总推送发不出去、推送文件也不落盘。
+
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。响应的 `finish_reason` 是 `length`（输出撞到上限被截断）时，`call_llm` 抛 `RuntimeError("LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens=…)，请调大 llm.max_tokens")`，不重试（同样的输入只会再截断一次）；文案不含返回的正文。网关没带 `finish_reason` 字段时按正常响应处理。
 
 响应能解析成 JSON、但 `choices[0].message.content` 不是字符串（OpenAI 兼容接口在内容被过滤、模型拒答或改调工具时会给 `null`，个别网关给内容块列表）时，和 200 但不是 JSON、缺 `choices` 同一条路径：抛 `RuntimeError("LLM API错误: 响应格式不符")`，不重试。空字符串仍算正常响应。
