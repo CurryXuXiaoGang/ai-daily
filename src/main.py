@@ -190,9 +190,13 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
 
     fetch_file = get_fetch_file(local_now.date())
     existing_links = load_existing_links(fetch_file, threshold, now=local_now)
-    new_entries = [
-        e for e in entries if e.get("link") and e["link"] not in existing_links
-    ]
+    # 同一篇文章可能被多个订阅源同时带出；入库本就按链接只留第一条，评分和即时推送也只处理它
+    seen_links = set(existing_links)
+    new_entries = []
+    for e in entries:
+        if e.get("link") and e["link"] not in seen_links:
+            seen_links.add(e["link"])
+            new_entries.append(e)
     print(f"🆕 新消息 {len(new_entries)} 条 | 链接数：{len(existing_links)}")
 
     if not new_entries:

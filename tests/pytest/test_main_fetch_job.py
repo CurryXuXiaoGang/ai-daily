@@ -294,6 +294,40 @@ class TestImmediatePushFreshness:
         assert h.immediate_push_inputs == [["undated news"]]
 
 
+class TestSameLinkInTwoFeeds:
+    """同一篇文章被两个订阅源同时带出（如 devblogs 总览源和它的子博客源）"""
+
+    @pytest.mark.asyncio
+    async def test_it_is_scored_once_and_the_first_feed_wins(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        posted = now - timedelta(hours=1)
+        h.feed("Microsoft for Developers", [("from the overview", "https://a.test/1", posted)])
+        h.feed("Visual Studio Blog", [("from the sub blog", "https://a.test/1", posted)])
+
+        await h.run(now=now)
+
+        assert h.scored_titles == ["from the overview"]
+        assert h.saved_titles() == ["from the overview"]
+
+    @pytest.mark.asyncio
+    async def test_a_hot_one_goes_into_the_immediate_push_once(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        posted = now - timedelta(minutes=30)
+        h.feed("Microsoft for Developers", [("hot news", "https://a.test/1", posted)])
+        h.feed("Visual Studio Blog", [("hot news", "https://a.test/1", posted)])
+        h.scores = {"hot news": 95}
+
+        await h.run(now=now)
+
+        assert h.immediate_push_inputs == [["hot news"]]
+
+
 class TestImmediatePushSwitch:
     @pytest.mark.asyncio
     async def test_disabled_immediate_push_keeps_the_hot_entry_for_the_next_digest(
