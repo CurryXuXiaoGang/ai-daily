@@ -354,7 +354,8 @@ class TestImmediatePushSwitch:
         config = _config(sample_config)
         config["schedule"]["immediate_push_enabled"] = False
         h = FetchJobHarness(tmp_path, monkeypatch, config)
-        now = datetime.now(timezone.utc)
+        tz = timezone(timedelta(hours=config["schedule"]["timezone_hours"]))
+        now = datetime.now(tz)
         h.feed("Anthropic", [("fresh news", "https://a.test/1", now - timedelta(minutes=30))])
         h.scores = {"fresh news": 95}
 
