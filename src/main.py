@@ -5,7 +5,7 @@ import asyncio
 import os
 import sys
 import traceback
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 # 加载 .env 文件
@@ -228,9 +228,7 @@ async def run_fetch_job(config: Dict, now: Optional[datetime] = None):
             )
 
     # 批量保存到 JSON 文件
-    from datetime import date
-
-    meta = {"date": date.today().isoformat()}
+    meta = {"date": local_now.date().isoformat()}
     append_entries(fetch_file, scored, meta)
 
     print(f"💾 已保存到 {fetch_file}")

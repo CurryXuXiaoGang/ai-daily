@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from src.fetcher import FeedHTTPError
 from src.sections.rss.section import collect_entries_for_push
+from src.storage import read_fetch_data
 from tests.pytest.fetch_job_helpers import FetchJobHarness, rss_xml
 
 DATE_ONLY_PUBDATE = "Thu, 17 Dec 2026 00:00:00 +0000"
@@ -177,6 +178,20 @@ class TestDailyCronFetch:
 
         assert h.saved_by_day() == {yesterday_run.date().isoformat(): ["news"]}
 
+    @pytest.mark.asyncio
+    async def test_saved_file_records_the_day_of_the_run_in_the_configured_timezone(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _daily_config(sample_config))
+        # 配置时区 UTC+8 的 07:30，在 UTC 的容器里是前一天 23:30
+        run = datetime(2026, 12, 15, 23, 30, tzinfo=timezone.utc)
+        h.feed("Blog", [("news", "https://a.test/1", run - timedelta(hours=2))])
+
+        await h.run(now=run)
+
+        assert list(h.saved_by_day()) == ["2026-12-16"]
+        saved = read_fetch_data(str(h.data_dir / "fetch-2026-12-16.json"))
+        assert saved["meta"]["date"] == "2026-12-16"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("keep", ["both", "neither"])
