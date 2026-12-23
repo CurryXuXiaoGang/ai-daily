@@ -28,6 +28,8 @@ from llm import (
     check_llm_available,
     compose_digest,
     generate_immediate_push,
+    parse_digest_with_metadata,
+    parse_insights_with_metadata,
     score_batch,
 )
 
@@ -877,6 +879,30 @@ class TestImmediatePush:
 
         assert content == ""
         assert error == "生成即时推送失败: boom"
+
+
+class TestParseMetadataHighlights:
+    """LLM 写的 frontmatter 里 highlights 夹了空位时，解析出的要点不带 "None" """
+
+    @pytest.mark.parametrize(
+        "parse", [parse_digest_with_metadata, parse_insights_with_metadata]
+    )
+    @pytest.mark.parametrize("empty_item", ["-", "- null", "- ~"])
+    def test_null_item_is_dropped_not_stringified(self, parse, empty_item):
+        llm_output = (
+            "---\n"
+            'title: "标题"\n'
+            "highlights:\n"
+            '  - "第一条"\n'
+            f"  {empty_item}\n"
+            '  - "第三条"\n'
+            "---\n"
+            "正文\n"
+        )
+
+        _, metadata = parse(llm_output, "2026-12-23")
+
+        assert metadata["highlights"] == ["第一条", "第三条"]
 
 
 class TestScoreBatch:
