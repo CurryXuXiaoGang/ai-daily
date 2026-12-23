@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from src.fetcher import FeedHTTPError
 from src.sections.rss.section import collect_entries_for_push
-from src.storage import read_fetch_data
+from src.storage import read_entries, read_fetch_data
 from tests.pytest.fetch_job_helpers import FetchJobHarness, rss_xml
 
 DATE_ONLY_PUBDATE = "Thu, 17 Dec 2026 00:00:00 +0000"
@@ -380,6 +380,32 @@ class TestImmediatePushSwitch:
         await h.run(now=now)
 
         assert h.immediate_push_inputs == [["fresh news"]]
+
+
+class TestMalformedLinkInEntry:
+    @pytest.mark.asyncio
+    async def test_one_entry_with_an_unparsable_link_does_not_stop_the_round(
+        self, tmp_path, monkeypatch, sample_config
+    ):
+        h = FetchJobHarness(tmp_path, monkeypatch, _config(sample_config))
+        now = datetime.now(timezone.utc)
+        h.feed(
+            "Blog",
+            [
+                ("good", "https://a.test/1", now - timedelta(hours=1), '<a href="/more">更多</a>'),
+                ("bad link", "https://[SITE]/post", now - timedelta(hours=2), '<a href="/more">更多</a>'),
+            ],
+        )
+
+        await h.run(now=now)
+
+        assert set(h.saved_titles()) == {"good", "bad link"}
+        saved = {
+            e["title"]: e["content"]
+            for e in read_entries(next(h.data_dir.glob("fetch-*.json")).as_posix())
+        }
+        assert saved["good"] == "[更多](https://a.test/more)"
+        assert saved["bad link"] == "[更多](/more)"
 
 
 class TestSourceHealthRecord:
