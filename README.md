@@ -369,6 +369,8 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 | `feishu.apiKeyName` | string | 飞书 Webhook 的环境变量名 |
 | `log.enabled` | boolean | 是否启用日志推送：把标题和正文打印到 stdout（systemd 下进 journald），含 LLM 异常通知，无需凭证，适合本地调试 |
 
+`enabled: true` 的平台如果环境变量没设置（Discord 还要求地址以 `https://discord.com/api/webhooks/` 开头），会被跳过并打印 `⚠️ … 已跳过`，写明平台和环境变量名；已启用的平台一个都没送达（被跳过或发送失败）时，再打印一行 `❌ 没有任何推送平台送达`。所有平台都关着不算失败，不打印。推送文件不受影响，照常落盘到 `news-data/push-*.md`。
+
 ### feedback —— 回复反馈（可选）
 
 仅 Discord。你在推送频道里发消息（调整订阅源、对某类内容感兴趣或不感兴趣、报问题、提需求），应用用 LLM 判断是请求后调 AWS Lambda 在本仓库建 issue（本仓库是公开的，issue 里的原话与相关订阅源/链接也公开可见）；EC2 上的 DeepSeek harness super agent 监控这些 issue，按 [`docs/agent-playbook.md`](docs/agent-playbook.md) 修改本仓库的 `preferences/` 并开 PR；你审核合并并部署后才生效。
