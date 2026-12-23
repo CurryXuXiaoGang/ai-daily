@@ -972,6 +972,37 @@ class TestParseMetadataUnparseableFrontmatter:
         assert metadata["title"] == "🌙 AI Daily 晚报 | 2026-12-23"
 
 
+class TestParseImmediatePushFrontmatterWithoutTitle:
+    """即时推送的 frontmatter 是合法 YAML 但没有可用的 title 时：标题退回默认，正文里不带这块原文"""
+
+    DEFAULT_TITLE = "🚨 AI Daily 快讯 | 2026-12-23 08:00"
+    BODY = "## 事件\n**来源**: X\n\n- 事实"
+
+    @pytest.mark.parametrize(
+        "frontmatter",
+        [
+            pytest.param('title: ""\n', id="title为空串"),
+            pytest.param("title:\n", id="title留空"),
+            pytest.param('summary: "别的字段"\n', id="没有title字段"),
+        ],
+    )
+    def test_body_drops_the_valid_frontmatter_block(self, frontmatter):
+        body, metadata = parse_immediate_push_with_metadata(
+            f"---\n{frontmatter}---\n\n{self.BODY}\n", self.DEFAULT_TITLE
+        )
+
+        assert body == self.BODY
+        assert metadata == {"title": self.DEFAULT_TITLE, "profile": "hotspot"}
+
+    def test_legacy_heading_in_body_still_becomes_the_title(self):
+        body, metadata = parse_immediate_push_with_metadata(
+            f'---\ntitle: ""\n---\n\n# 旧式标题\n\n{self.BODY}\n', self.DEFAULT_TITLE
+        )
+
+        assert body == self.BODY
+        assert metadata == {"title": "旧式标题", "profile": "hotspot"}
+
+
 class TestScoreBatch:
     """测试批量评分"""
 
