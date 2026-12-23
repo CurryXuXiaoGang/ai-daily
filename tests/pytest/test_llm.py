@@ -927,6 +927,53 @@ class TestParseMetadataHighlights:
         assert metadata["highlights"] == ["第一条", "第三条"]
 
 
+class TestParseMetadataTitleIsNotAString:
+    """frontmatter 合法、但 title 被 YAML 解析成非字符串（或全是空白）时，标题退回默认标题，不让 main.py 拼标题时 TypeError"""
+
+    @pytest.mark.parametrize(
+        "parse, default_title",
+        [
+            pytest.param(
+                parse_digest_with_metadata, "🌙 AI Daily 晚报 | 2026-12-23", id="digest"
+            ),
+            pytest.param(
+                parse_insights_with_metadata,
+                "📰 AI Daily 每日精选 | 2026-12-23",
+                id="insights",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "frontmatter",
+        [
+            pytest.param('title: "   "\n', id="title全是空白"),
+            pytest.param("title: 2026\n", id="title是整数"),
+            pytest.param("title: true\n", id="title是布尔"),
+            pytest.param("title: 2026-12-23\n", id="title是日期"),
+            pytest.param("title:\n  - 甲\n  - 乙\n", id="title是列表"),
+        ],
+    )
+    def test_title_falls_back_to_the_default(self, parse, default_title, frontmatter):
+        _, metadata = parse(f"---\n{frontmatter}---\n\n正文\n", "2026-12-23")
+
+        assert metadata["title"] == default_title
+
+    @pytest.mark.parametrize(
+        "parse", [parse_digest_with_metadata, parse_insights_with_metadata]
+    )
+    @pytest.mark.parametrize(
+        "frontmatter, title",
+        [
+            pytest.param("title: 模型发布\n", "模型发布", id="普通字符串"),
+            pytest.param('title: "2026"\n', "2026", id="带引号的数字字符串"),
+        ],
+    )
+    def test_string_title_is_kept(self, parse, frontmatter, title):
+        _, metadata = parse(f"---\n{frontmatter}---\n\n正文\n", "2026-12-23")
+
+        assert metadata["title"] == title
+
+
 class TestParseMetadataUnparseableFrontmatter:
     """LLM 写的 frontmatter 不是合法 YAML（标题里夹了没转义的引号）时，推送正文里不带这块原文"""
 
