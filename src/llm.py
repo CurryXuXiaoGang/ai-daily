@@ -241,6 +241,8 @@ async def call_llm(
                     finish_reason = choice.get("finish_reason")
                 except (aiohttp.ClientError, ValueError, LookupError, TypeError):
                     raise _BadResponseError() from None
+                if not isinstance(content, str):
+                    raise _BadResponseError()
                 if finish_reason == "length":
                     raise _TruncatedError()
                 return content
