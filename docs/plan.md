@@ -2,8 +2,7 @@
 
 当前待办
 
-- [ ] 每天一次推送（spec 004）上线：代码合并部署后，按 `docs/specs/004-daily-single-push.md` 的「上线」改线上配置（`fetch_cron: ["30 7 * * *"]`、`push_cron: ["0 8 * * *"]`、`immediate_push_enabled: false`，删 `fetch_interval_minutes`），重新部署调度（共享基础设施变更，由用户确认后执行）。次日核对：07:30 有一轮抓取且在 08:00 前完成（`last_fetch_round.py` 看耗时）、08:00 收到含三个板块的早报、17:00 没有推送、全天没有快讯；耗时超过 30 分钟就把 `fetch_cron` 往前挪
-- [ ] 观察 Fargate 定时任务的几次运行（fetch 每 60 分钟，早报 08:00、晚报 17:00，UTC+8），确认无遗漏、无重复推送
+- [ ] 观察 Fargate 定时任务的几次运行（spec 004 起：fetch 每天 07:30、早报 08:00，UTC+8），确认无遗漏、无重复推送；12-23 首次人工验收已通过，再多看几天，并留一次抓取耗时的数字（从 S3 的 `source-health-*.jsonl` 看那一轮的开始时间与文件修改时间），耗时超过约 30 分钟就把 `fetch_cron` 往前挪
 - [ ] 判断 fetch 失败的订阅源是否比本机更差：线上拉取 `news-data/` 后用 `silent-sources` 命令看（`--days` 可调）；线上配置已于 2026-12-18 改好（spec 003 · 06），积累一天以上的健康记录后再看一轮
 - [ ] 优化提示词： 推送格式；参考链接去除非官方信息； insights 不够深度
 - [ ] 日志系统，保存到文件，push和fetch分开，
@@ -81,9 +80,17 @@
 
 ## 开发进度
 
+**2026-12-23**
+
+- ✅ 每天一次推送（spec 004）验收：用户早上人工核对，结论"没发现大问题，通过"。验收清单是 spec 验收 7（07:30 有一轮抓取且在 08:00 前完成、08:00 早报含三个板块、17:00 无推送、全天无快讯）。**没有逐项记录数字**：抓取耗时、条目数都没留，只有用户的结论；这是 TODO 里"留一次抓取耗时"的由来
+
 **2026-12-22**
 
-- ✅ 每天一次推送（spec 004）代码：`fetch_cron` 与 `immediate_push_enabled` 两个新配置项，涉及 `scripts/_gen_schedule.py`（Scheduler 的 cron 调度）、`scripts/_gen_units.py`（systemd `OnCalendar`，模板触发行改成 `{{FETCH_TIMER_LINES}}` 占位）、`src/main.py`（`effective_fetch_interval_minutes()`、即时推送开关、`cmd_loop` 拒绝）。**线上配置没改，调度也没改**，等代码合并部署后由用户确认再按 spec「上线」一节操作
+- ✅ 每天一次推送（spec 004）上线：先代码、后配置
+  - 代码：#60 在 14:08 UTC 合并，`deploy-fargate` 14:10 成功。14:29 UTC 那一轮是新镜像在旧配置上的第一轮，正常跑完：370 个订阅源、失败 3 个、抓到 635 条，健康记录照常写出
+  - 配置：14:30 UTC 用户把新的线上配置传到 S3（只改了 `schedule`：`fetch_cron: ["30 7 * * *"]`、`fetch_lookback_minutes: 1440`、`immediate_push_enabled: false`、`push_cron: ["0 8 * * *"]`、`timezone_hours: 8`，其余字段与旧配置逐字一致；上传前用 `check_config.py` 校验，上传后回读比对一致）。三个扩展板块与反馈服务没动。S3 桶没开版本控制，上传前留了旧配置的备份
+  - 调度：14:32 UTC 触发 `deploy-fargate`，14:34 成功。栈 `ai-daily-app` 里只剩 `FetchSchedule1`（`cron(30 7 * * ? *)`）和 `PushSchedule1`（`cron(0 8 * * ? *)`），都带 `Etc/GMT-8`；旧的每小时 `FetchSchedule` 与 17:00 的 `PushSchedule2` 已删除。核对用的是 CloudFormation 栈资源（读凭证没有 Scheduler 与日志的读权限）
+- ✅ 每天一次推送（spec 004）代码：`fetch_cron` 与 `immediate_push_enabled` 两个新配置项，涉及 `scripts/_gen_schedule.py`（Scheduler 的 cron 调度）、`scripts/_gen_units.py`（systemd `OnCalendar`，模板触发行改成 `{{FETCH_TIMER_LINES}}` 占位）、`src/main.py`（`effective_fetch_interval_minutes()`、即时推送开关、`cmd_loop` 拒绝）。代码随 #60 合并，线上配置与调度随后才改（见上一条）
   - 测试按 spec 约定的四个缝：`test_gen_schedule.py`、`test_check_config.py`、`test_main_fetch_job.py`（含 `TestDailyCronFetch`、`TestImmediatePushSwitch`）、`test_gen_units.py`，另在 `test_main.py` 加 `cmd_loop` 的一条。先红后绿：cron 渲染、互斥与空列表、`main()` 摘要打印、cron 模式窗口与跨天去重、即时推送开关、`cmd_loop` 拒绝、systemd cron 触发。**补写的钉住测试**（写时就是绿的）：`check_config` 的两条（它靠 `render_schedules` 校验）、`run_fetch_job` 的互斥、systemd 间隔模式输出不变、`immediate_push_enabled` 缺省为开
   - 跨天去重的用例让第二天的抓取比前一天早一分钟启动，模拟 Fargate 启动时刻的波动
 
