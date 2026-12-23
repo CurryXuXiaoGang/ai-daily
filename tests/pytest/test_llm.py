@@ -499,6 +499,11 @@ class TestCallLlmRetries:
         assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == "完整早报"
 
     @pytest.mark.asyncio
+    async def test_an_empty_string_completion_is_still_returned_as_is(self, sleeps):
+        _ScriptedSession.outcomes = [_ScriptedResp(200, data=_completion("", "stop"))]
+        assert await call_llm("hi", dict(CLAUDE_SSO_CONFIG)) == ""
+
+    @pytest.mark.asyncio
     async def test_truncation_without_a_configured_max_tokens_says_so(self, sleeps):
         _ScriptedSession.outcomes = [
             _ScriptedResp(200, data=_completion("半截", finish_reason="length"))
@@ -550,8 +555,24 @@ class TestCallLlmRetries:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "data",
-        [{}, {"choices": []}, {"choices": [{"message": None}]}, {"choices": [{}]}, []],
-        ids=["no-choices", "empty-choices", "null-message", "no-message", "not-an-object"],
+        [
+            {},
+            {"choices": []},
+            {"choices": [{"message": None}]},
+            {"choices": [{}]},
+            [],
+            {"choices": [{"message": {"content": None}, "finish_reason": "content_filter"}]},
+            {"choices": [{"message": {"content": [{"type": "text", "text": "早报"}]}}]},
+        ],
+        ids=[
+            "no-choices",
+            "empty-choices",
+            "null-message",
+            "no-message",
+            "not-an-object",
+            "null-content",
+            "content-blocks",
+        ],
     )
     async def test_a_200_with_an_unexpected_shape_is_not_retried(self, sleeps, data):
         _ScriptedSession.outcomes = [_ScriptedResp(200, data=data)]

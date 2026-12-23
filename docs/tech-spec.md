@@ -319,6 +319,8 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。响应的 `finish_reason` 是 `length`（输出撞到上限被截断）时，`call_llm` 抛 `RuntimeError("LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens=…)，请调大 llm.max_tokens")`，不重试（同样的输入只会再截断一次）；文案不含返回的正文。网关没带 `finish_reason` 字段时按正常响应处理。
 
+响应能解析成 JSON、但 `choices[0].message.content` 不是字符串（OpenAI 兼容接口在内容被过滤、模型拒答或改调工具时会给 `null`，个别网关给内容块列表）时，和 200 但不是 JSON、缺 `choices` 同一条路径：抛 `RuntimeError("LLM API错误: 响应格式不符")`，不重试。空字符串仍算正常响应。
+
 ### 一手来源白名单（`sources.first_party_file`）
 
 汇总推送（早报与晚报的 RSS 板块）里每个事件的参考链接只放**一手来源**（定义见 `GLOSSARY.md`），靠一份白名单落实，不靠模型自己判断哪些账号是官方：
