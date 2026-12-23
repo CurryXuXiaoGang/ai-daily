@@ -103,7 +103,7 @@ flowchart LR
 
 **关键数据契约**：
 
-- `fetch-YYYY-MM-DD.json`：当日抓取与评分结果（含 score / summary / tags / content）
+- `fetch-YYYY-MM-DD.json`：当日抓取与评分结果（含 score / summary / tags / content）；`meta.date` 与文件名同为配置时区的当天
 - `push-YYYY-MM-DD.md`：汇总推送内容（YAML frontmatter + Markdown 正文），同时作为下一次 push 的去重上下文
 - `notify-YYYY-MM-DD.md`：即时推送记录，作为 LLM 即时推送时的去重上下文
 - `source-health-YYYY-MM-DD.jsonl`：每轮抓取任务里每个订阅源的结果，见「订阅源健康记录」
