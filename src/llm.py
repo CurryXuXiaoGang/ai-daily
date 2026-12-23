@@ -840,13 +840,15 @@ def parse_immediate_push_with_metadata(
 ) -> Tuple[str, Dict]:
     """解析即时推送 LLM 输出,返回 (body, metadata)。
 
-    metadata 仅含 title / profile。无 frontmatter 时降级到旧式 `# ` 标题提取,
+    metadata 仅含 title / profile。title 是非空字符串才采用;没有 frontmatter、
+    title 缺失 / 空白 / 不是字符串(如 `title: 2026`)时降级到旧式 `# ` 标题提取,
     再降级到 default_title。
     """
     meta, body = parse_frontmatter(llm_output)
 
-    if meta and meta.get("title"):
-        return body, {"title": meta["title"], "profile": "hotspot"}
+    title = meta.get("title")
+    if isinstance(title, str) and title.strip():
+        return body, {"title": title, "profile": "hotspot"}
 
     # 兼容旧格式:从正文一级标题提取;frontmatter 合法但没有可用 title 时,这块也要切掉
     text = body if meta else strip_unparsed_frontmatter(llm_output)
