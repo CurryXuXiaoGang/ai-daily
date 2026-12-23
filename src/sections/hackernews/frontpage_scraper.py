@@ -71,6 +71,9 @@ def parse_frontpage_html(html: str) -> List[Dict]:
                 points = _first_int(score.get_text(strip=True))
             comment_a = None
             for a in sub_tr.find_all("a", href=re.compile(r"^item\?id=")):
+                # 发布时间"3 hours ago"的链接也指向 item?id=，招聘帖只有它
+                if a.find_parent("span", class_="age"):
+                    continue
                 comment_a = a
             if comment_a:
                 comments = _first_int(comment_a.get_text(strip=True))

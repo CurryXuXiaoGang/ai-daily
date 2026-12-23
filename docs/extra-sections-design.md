@@ -278,6 +278,7 @@ def load_recent_section_titles(section: str, days: int, data_dir="news-data") ->
 1. 抓首页(HTML)
    GET https://news.ycombinator.com/news
    解析 30 条 → front: [{id, title, url, site, points, comments, comments_url}]
+   (招聘帖没有分数和评论链接，points / comments 记 0；发布时间的链接不算评论链接)
 
 2. 轻 LLM 初筛:select_ai_related_hn
    输入: 30 条 frontpage 元数据(无正文)
