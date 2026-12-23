@@ -86,7 +86,7 @@ def normalize_str_list(value: Any) -> List[str]:
     """将 str/list/None 规整为非空字符串列表。
 
     用于兜底 LLM 输出的列表型字段(如 frontmatter 中的 highlights):单字符串包裹为单元素列表,
-    null/非列表/非字符串返回空列表,列表中夹杂的空白项过滤掉。不做数量截断。
+    null/非列表/非字符串返回空列表,列表中夹杂的 null 与空白项过滤掉。不做数量截断。
     """
     if not value:
         return []
@@ -96,4 +96,5 @@ def normalize_str_list(value: Any) -> List[str]:
         items = value
     else:
         return []
-    return [str(x).strip() for x in items if str(x).strip()]
+    texts = (str(x).strip() for x in items if x is not None)
+    return [t for t in texts if t]
