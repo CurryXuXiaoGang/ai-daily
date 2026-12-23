@@ -291,7 +291,7 @@ def append_source_health(filepath: str, fetched_at: datetime, feeds: List[Dict])
 
 
 def load_source_health(data_dir: str = "news-data") -> Dict[date, List[Dict]]:
-    """读取所有健康记录文件：日期 -> 当天每一轮的记录；跳过读不出来的行（同步中断可能留下半行）"""
+    """读取所有健康记录文件：日期 -> 当天每一轮的记录；跳过读不出来的行（写入被打断可能留下半行，停在汉字中间也一样）"""
     rounds_by_day: Dict[date, List[Dict]] = {}
     for file in Path(data_dir).glob("source-health-*.jsonl"):
         try:
@@ -299,7 +299,7 @@ def load_source_health(data_dir: str = "news-data") -> Dict[date, List[Dict]]:
         except ValueError:
             continue
         rounds = []
-        for line in file.read_text(encoding="utf-8").splitlines():
+        for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 rounds.append(json.loads(line))
             except json.JSONDecodeError:

@@ -23,6 +23,8 @@ from storage import (
     save_push_file,
     load_existing_links,
     cleanup_old_files,
+    append_source_health,
+    load_source_health,
 )
 
 
@@ -107,6 +109,37 @@ class TestReadWriteEntries:
         assert "meta" in data
         assert "entries" in data
         assert len(data["entries"]) == 3
+
+
+class TestLoadSourceHealth:
+    """读订阅源健康记录：最后写了一半的行跳过，前面完整的几轮照常读出来"""
+
+    @pytest.mark.parametrize("cut", ["in-ascii", "mid-character"])
+    def test_half_written_last_line_is_skipped(self, temp_dir, cut):
+        day = date(2026, 12, 20)
+        path = temp_dir / f"source-health-{day.isoformat()}.jsonl"
+        tz = timezone(timedelta(hours=8))
+        append_source_health(
+            str(path),
+            datetime(2026, 12, 20, 10, 0, tzinfo=tz),
+            [{"title": "量子位", "ok": True, "entries": 1}],
+        )
+        # 用真实的写入函数写出第二轮，再截成"写到一半被打断"的样子
+        scratch = temp_dir / "scratch.jsonl"
+        append_source_health(
+            str(scratch),
+            datetime(2026, 12, 20, 11, 0, tzinfo=tz),
+            [{"title": "机器之心", "ok": True, "entries": 2}],
+        )
+        full = scratch.read_bytes().rstrip(b"\n")
+        # 汉字在 UTF-8 里是 3 个字节，停在"机"的第一个字节后面，这一行就以半个字符结尾
+        cut_at = 20 if cut == "in-ascii" else full.index("机".encode()) + 1
+        with open(path, "ab") as f:
+            f.write(full[:cut_at])
+
+        rounds = load_source_health(str(temp_dir))
+
+        assert [r["feeds"][0]["title"] for r in rounds[day]] == ["量子位"]
 
 
 class TestSaveFetchFile:
