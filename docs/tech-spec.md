@@ -177,7 +177,7 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 
 早报、晚报发到推送平台的正文，标题下面先出一块「今日要点」（`src/main.py::with_highlights`）：`**今日要点**` 加至多 3 行 `- <highlight>`，再接各板块。不展示 `lead`。
 
-- 来源：早报取洞察段元数据里的 `highlights`，洞察失败时沿用现有兜底（RSS 提示词元数据的 `highlights`）；晚报取 RSS 提示词元数据的 `highlights`。`highlights` 为空（或全是空白）时不出这一块。
+- 来源：早报取洞察段元数据里的 `highlights`，洞察失败时沿用现有兜底（RSS 提示词元数据的 `highlights`）；晚报取 RSS 提示词元数据的 `highlights`。`highlights` 为空（或全是空白）时不出这一块。LLM 写的元数据里 `highlights` 列表中夹的 null 项（YAML 里的空 `-`、`null`、`~`）解析时直接丢掉（`markdown_utils.normalize_str_list`），不会变成一行 `- None`。
 - 只加在发出去的正文里，保存的 push 文件正文不含这一块——文件头 frontmatter 里已经有 `highlights`，正文里再存一份是重复。
 - 即时推送（快讯）不加。
 
