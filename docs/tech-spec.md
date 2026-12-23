@@ -132,7 +132,7 @@ src/                       运行时代码
 │   ├── preferences.py     preferences/ 的 schema 校验与只读加载器
 │   └── apply.py           供 fetch/push 使用:读时调分、偏好段落渲染
 └── push/                  推送平台抽象
-    ├── base.py            PushPlatform 基类(validate_config / send)
+    ├── base.py            PushPlatform 基类(validate_config / send,按行拆段的 _split_content)
     ├── discord.py
     ├── feishu.py
     └── log.py             打印到 stdout 的调试平台(本地/无外部渠道时使用)

@@ -24,3 +24,31 @@ class PushPlatform(ABC):
             metadata: 元信息（可选，新增参数）
         """
         pass
+
+    def _split_content(self, content: str, limit: int) -> list:
+        """按行拆成不超过 limit 字符的段；单行本身超限时，在 limit 处硬切"""
+        if len(content) <= limit:
+            return [content]
+
+        chunks = []
+        current = ""
+
+        for line in content.split("\n"):
+            while len(line) > limit:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.append(line[:limit])
+                line = line[limit:]
+
+            if len(current) + len(line) + 1 > limit:
+                if current:
+                    chunks.append(current)
+                current = line
+            else:
+                current += "\n" + line if current else line
+
+        if current:
+            chunks.append(current)
+
+        return chunks

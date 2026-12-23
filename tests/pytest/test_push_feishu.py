@@ -115,6 +115,17 @@ async def test_send_never_puts_more_than_8000_chars_in_one_card(webhook):
 
 
 @pytest.mark.asyncio
+async def test_send_splits_a_single_line_longer_than_the_limit_without_losing_text(webhook):
+    content = "头\n" + "字" * 17000 + "\n尾"
+
+    await make_platform().send(content)
+
+    texts = posted_texts(webhook)
+    assert all(len(t) <= 8000 for t in texts)
+    assert "".join(texts).replace("\n", "") == content.replace("\n", "")
+
+
+@pytest.mark.asyncio
 async def test_send_raises_with_status_and_body_when_webhook_returns_http_error(webhook):
     webhook.replies.append((400, '{"code":9499,"msg":"Bad Request"}'))
 
