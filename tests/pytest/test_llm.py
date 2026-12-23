@@ -984,6 +984,11 @@ class TestParseImmediatePushFrontmatterWithoutTitle:
             pytest.param('title: ""\n', id="title为空串"),
             pytest.param("title:\n", id="title留空"),
             pytest.param('summary: "别的字段"\n', id="没有title字段"),
+            pytest.param('title: "   "\n', id="title全是空白"),
+            pytest.param("title: 2026\n", id="title是整数"),
+            pytest.param("title: true\n", id="title是布尔"),
+            pytest.param("title: 2026-12-23\n", id="title是日期"),
+            pytest.param("title:\n  - 甲\n  - 乙\n", id="title是列表"),
         ],
     )
     def test_body_drops_the_valid_frontmatter_block(self, frontmatter):
@@ -1001,6 +1006,21 @@ class TestParseImmediatePushFrontmatterWithoutTitle:
 
         assert body == self.BODY
         assert metadata == {"title": "旧式标题", "profile": "hotspot"}
+
+    @pytest.mark.parametrize(
+        "frontmatter, title",
+        [
+            pytest.param("title: 模型发布\n", "模型发布", id="普通字符串"),
+            pytest.param('title: "2026"\n', "2026", id="带引号的数字字符串"),
+        ],
+    )
+    def test_string_title_is_kept(self, frontmatter, title):
+        body, metadata = parse_immediate_push_with_metadata(
+            f"---\n{frontmatter}---\n\n{self.BODY}\n", self.DEFAULT_TITLE
+        )
+
+        assert body == self.BODY
+        assert metadata == {"title": title, "profile": "hotspot"}
 
 
 class TestScoreBatch:
