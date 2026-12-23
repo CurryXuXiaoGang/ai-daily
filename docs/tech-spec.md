@@ -320,6 +320,8 @@ Provider：`llm.provider` 必填，仅支持 `deepseek` / `claude`，两者都�
 
 frontmatter 本身不是合法 YAML 时（例如标题里夹了没转义的引号），`parse_digest_with_metadata` / `parse_insights_with_metadata` / `parse_immediate_push_with_metadata` 取不到 metadata，标题与导语退回默认值；正文通过 `markdown_utils.strip_unparsed_frontmatter` 去掉开头那块解析不了的 `---` 块，不让原始 YAML 进推送。只认首行形如 `key:` 的块，正文自己用 `---` 分隔的写法原样保留。
 
+即时推送的 frontmatter 是合法 YAML、但 `title` 为空或缺失时，`parse_immediate_push_with_metadata` 同样不把这块带进正文：旧式 `# ` 标题兜底在切掉 frontmatter 的正文上跑，取不到标题就用调用方给的默认标题。
+
 `llm.max_tokens`（可选）透传为请求的 `max_tokens`，不设则不发送。评分输出量约为 ~240 token/条，需保证 `max_prompt_chars` 对应的单批条数 × 该值 < `max_tokens`；默认上限偏低的网关（如 4096）必须显式设置，否则批量评分会被截断。响应的 `finish_reason` 是 `length`（输出撞到上限被截断）时，`call_llm` 抛 `RuntimeError("LLM API错误: 输出被截断(finish_reason=length, llm.max_tokens=…)，请调大 llm.max_tokens")`，不重试（同样的输入只会再截断一次）；文案不含返回的正文。网关没带 `finish_reason` 字段时按正常响应处理。
 
 响应能解析成 JSON、但 `choices[0].message.content` 不是字符串（OpenAI 兼容接口在内容被过滤、模型拒答或改调工具时会给 `null`，个别网关给内容块列表）时，和 200 但不是 JSON、缺 `choices` 同一条路径：抛 `RuntimeError("LLM API错误: 响应格式不符")`，不重试。空字符串仍算正常响应。
