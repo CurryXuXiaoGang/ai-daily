@@ -1,7 +1,11 @@
 """RSS抓取模块测试"""
 
+import aiohttp
 import pytest
+import pytest_asyncio
 import sys
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch, AsyncMock
@@ -193,3 +197,52 @@ class TestFetchAllFeeds:
             await mock_fetch(feed_info, cutoff, timeout=None)
 
             mock_fetch.assert_called_once()
+
+
+# 摘要在字节数上被截断，把「要」(E8 A6 81) 砍成 E8 A6：声明了 UTF-8 却不是合法 UTF-8
+RSS_WITH_TRUNCATED_CHAR = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<rss version="2.0"><channel><title>Test Feed</title>'
+    b"<item><title>Article 1</title><link>https://example.com/1</link>"
+    b"<pubDate>Mon, 15 Jan 2024 10:00:00 GMT</pubDate>"
+    b"<description>" + "摘要".encode("utf-8")[:-1] + b"</description></item>"
+    b"<item><title>Article 2</title><link>https://example.com/2</link>"
+    b"<pubDate>Mon, 15 Jan 2024 11:00:00 GMT</pubDate>"
+    b"<description>fine</description></item>"
+    b"</channel></rss>"
+)
+
+
+@pytest_asyncio.fixture
+async def feed_url():
+    async def handle(request):
+        return web.Response(
+            body=RSS_WITH_TRUNCATED_CHAR,
+            content_type="application/rss+xml",
+            charset="utf-8",
+        )
+
+    app = web.Application()
+    app.router.add_get("/rss", handle)
+    async with TestServer(app) as server:
+        yield str(server.make_url("/rss"))
+
+
+class TestFeedBodyWithInvalidBytes:
+    """订阅源正文里夹了非法字节：其余条目照常抓到，不整个源判失败（本机 HTTP 服务，不 mock aiohttp）"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("shared_session", [False, True], ids=["own-session", "shared-session"])
+    async def test_entries_survive_one_invalid_byte(self, feed_url, shared_session):
+        feed_info = {"title": "Test Feed", "xmlUrl": feed_url}
+        cutoff = datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+        if shared_session:
+            async with aiohttp.ClientSession() as session:
+                result = await fetch_single_feed_async(feed_info, cutoff, session=session)
+        else:
+            result = await fetch_single_feed_async(feed_info, cutoff)
+
+        assert result.error is None
+        assert [e["title"] for e in result.entries] == ["Article 1", "Article 2"]
+        assert result.entries[1]["content"] == "fine"
