@@ -103,7 +103,7 @@ flowchart LR
 
 **关键数据契约**：
 
-- `fetch-YYYY-MM-DD.json`：当日抓取与评分结果（含 score / summary / tags / content）；`meta.date` 与文件名同为配置时区的当天。保存被打断可能留下 0 字节的文件，`read_entries` / `read_fetch_data` 都按"没有条目"处理，下一次 `append_entries` 会把它重新写满；内容残缺但非空的文件不做这种兜底，读取会抛 `JSONDecodeError`（兜成空会让下一次写入把还能读的部分一起覆盖掉）
+- `fetch-YYYY-MM-DD.json`：当日抓取与评分结果（含 score / summary / tags / content）；`meta.date` 与文件名同为配置时区的当天。`save_fetch_file` 先写同目录的 `fetch-YYYY-MM-DD.json.tmp` 再 `os.replace` 换名，写到一半被打断（进程被杀、磁盘写满、条目里有 JSON 写不出的值）时目标文件仍是上一次完整保存的内容，打断留下的 `.tmp` 由下一次保存覆盖，`state_sync push` 忽略它。0 字节的文件（旧版本直接写目标文件时被打断会留下）`read_entries` / `read_fetch_data` 按"没有条目"处理，下一次 `append_entries` 会把它重新写满；内容残缺但非空的文件不做这种兜底，读取会抛 `JSONDecodeError`（兜成空会让下一次写入把还能读的部分一起覆盖掉）
 - `push-YYYY-MM-DD.md`：汇总推送内容（YAML frontmatter + Markdown 正文），同时作为下一次 push 的去重上下文
 - `notify-YYYY-MM-DD.md`：即时推送记录，作为 LLM 即时推送时的去重上下文
 - `source-health-YYYY-MM-DD.jsonl`：每轮抓取任务里每个订阅源的结果，见「订阅源健康记录」

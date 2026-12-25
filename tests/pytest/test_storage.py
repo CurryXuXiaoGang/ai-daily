@@ -157,6 +157,61 @@ class TestSaveFetchFile:
         assert len(data["entries"]) == 1
 
 
+class TestSaveFetchFileInterrupted:
+    """保存写到一半失败（进程被杀、磁盘写满、条目里有 JSON 写不出的值）时，目标文件要么是旧的完整内容，要么不存在"""
+
+    # datetime 写不进 JSON：json.dump 已经往文件里写了一部分才抛 TypeError，和写到一半被打断同一个后果
+    UNSERIALIZABLE = {"title": "B", "link": "https://a.test/2", "published": datetime(2024, 1, 15)}
+
+    def test_failed_append_keeps_the_entries_already_saved(self, temp_dir):
+        filepath = str(temp_dir / "fetch-2024-01-15.json")
+        meta = {"date": "2024-01-15"}
+        append_entries(
+            filepath, [{"title": "A", "link": "https://a.test/1", "score": 80}], meta
+        )
+
+        with pytest.raises(TypeError):
+            append_entries(filepath, [self.UNSERIALIZABLE], meta)
+
+        assert [e["title"] for e in read_entries(filepath)] == ["A"]
+
+    def test_failed_first_save_leaves_no_partial_file(self, temp_dir):
+        filepath = temp_dir / "fetch-2024-01-15.json"
+
+        with pytest.raises(TypeError):
+            save_fetch_file(str(filepath), {"date": "2024-01-15"}, [self.UNSERIALIZABLE])
+
+        assert not filepath.exists()
+        assert read_entries(str(filepath)) == []
+
+    def test_failed_save_leaves_nothing_else_in_the_directory(self, temp_dir):
+        filepath = temp_dir / "fetch-2024-01-15.json"
+        save_fetch_file(str(filepath), {}, [{"title": "A", "link": "https://a.test/1"}])
+
+        with pytest.raises(TypeError):
+            save_fetch_file(str(filepath), {}, [self.UNSERIALIZABLE])
+
+        assert [p.name for p in temp_dir.iterdir()] == [filepath.name]
+
+    def test_leftover_from_a_killed_save_is_replaced_by_the_next_save(self, temp_dir):
+        filepath = temp_dir / "fetch-2024-01-15.json"
+        (temp_dir / "fetch-2024-01-15.json.tmp").write_text('{"meta": {"da')
+
+        save_fetch_file(str(filepath), {}, [{"title": "A", "link": "https://a.test/1"}])
+
+        assert [p.name for p in temp_dir.iterdir()] == [filepath.name]
+        assert [e["title"] for e in read_entries(str(filepath))] == ["A"]
+
+    def test_successful_save_leaves_only_the_target_file(self, temp_dir):
+        filepath = temp_dir / "fetch-2024-01-15.json"
+
+        save_fetch_file(str(filepath), {}, [{"title": "A", "link": "https://a.test/1"}])
+        save_fetch_file(str(filepath), {}, [{"title": "B", "link": "https://a.test/2"}])
+
+        assert [p.name for p in temp_dir.iterdir()] == [filepath.name]
+        assert [e["title"] for e in read_entries(str(filepath))] == ["B"]
+
+
 class TestAppendEntries:
     """测试追加条目"""
 
