@@ -21,7 +21,11 @@ def html_to_markdown(html: str, base_url: str = "") -> str:
             prefix, path = m.groups()
             if path.startswith(("http://", "https://", "data:")):
                 return m.group(0)
-            return f"{prefix}{urljoin(base_url, path)}"
+            try:
+                return f"{prefix}{urljoin(base_url, path)}"
+            except ValueError:
+                # base_url 或链接本身不是合法 URL（如 https://[SITE]/x）：补不了域名就原样留着，别让一条坏链接带崩整轮抓取
+                return m.group(0)
 
         # 只认 `](目标`：外层链接包着图片（`[![](img)](url)`）或链接文字跨行时，
         # 带上 `[文字` 一起匹配会把外层链接漏掉

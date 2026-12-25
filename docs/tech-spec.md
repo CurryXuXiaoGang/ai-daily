@@ -117,7 +117,7 @@ src/                       运行时代码
 ├── main.py                CLI 入口；定义 fetch_job / push_job / loop 的编排顺序
 ├── config.py              加载 config.json，合并 OPML + add/block，做配置校验
 ├── fetcher.py             RSS 抓取；并发控制、UA 伪装、域名通配符屏蔽；nitter/xcancel 走独立的 requests+Inoreader UA 低并发池；`fetch_all_feeds` 每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），单个订阅源失败不抛出；响应正文按 `errors="replace"` 解码，夹个坏字节不会让整个源这一轮抓不到
-├── processor.py           HTML → Markdown 转换
+├── processor.py           HTML → Markdown 转换；相对链接按条目链接补全域名，补不了的（条目链接或链接本身不是合法 URL）原样保留，不抛异常
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合;`load_prompt` 一次扫描填充 `{占位符}`,值里字面的 `{context}` 之类不会被后面的参数再展开
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
 ├── source_health_report.py 沉默订阅源报告:从健康记录里找出最近 N 天每轮都没产出条目的订阅源(纯函数,`silent-sources` 子命令调用)
