@@ -15,6 +15,7 @@ enrich 策略:取 L1 + 每个 L1 下前 N 条 L2 回复,合并为 tree JSON:
 
 import asyncio
 import os
+import time
 from typing import Dict, List, Optional, Tuple
 
 import aiohttp
@@ -85,9 +86,15 @@ async def _fetch_external_markdown(
     """获取外链正文 markdown:先走 Jina Reader,失败回退到直接 GET + html_to_markdown。"""
     try:
         return await _fetch_via_jina(session, url, timeout, jina_token_env=jina_token_env)
-    except Exception:
+    except Exception as e:
+        print(f"⚠️ HN enrich: Jina Reader 失败,改为直接抓取: {_describe_error(e)}")
         html = await _fetch_url_html(session, url, timeout)
         return html_to_markdown(html, base_url=url)
+
+
+def _describe_error(e: BaseException) -> str:
+    """异常压成一行日志。必须带类型名:asyncio.TimeoutError 的 str() 是空串。"""
+    return " ".join(f"{type(e).__name__}: {e}".split())
 
 
 def _collect_comments_tree(
@@ -146,11 +153,22 @@ async def enrich_story(
     item_id = story["id"]
     is_internal = _is_internal_hn_url(story["url"])
 
-    tasks = [
-        _fetch_algolia_item(
-            session, item_id, algolia_base=algolia_base, timeout=timeout
-        )
-    ]
+    # 失败只打 ⚠️:log-watch 按 ❌ / Traceback 建公开 issue
+    async def fetch_comments_root() -> Tuple[Dict, float]:
+        started = time.monotonic()
+        try:
+            root = await _fetch_algolia_item(
+                session, item_id, algolia_base=algolia_base, timeout=timeout
+            )
+        except Exception as e:
+            print(
+                f"⚠️ HN enrich {item_id}: 评论抓取失败 "
+                f"({time.monotonic() - started:.1f}s): {_describe_error(e)}"
+            )
+            raise
+        return root, time.monotonic() - started
+
+    tasks = [fetch_comments_root()]
     if not is_internal:
         tasks.append(
             _fetch_external_markdown(
@@ -164,7 +182,8 @@ async def enrich_story(
 
     comments_tree: List[Dict] = []
     post_text = ""
-    if not isinstance(algolia_result, Exception) and algolia_result:
+    if not isinstance(algolia_result, Exception):
+        algolia_result, elapsed = algolia_result
         post_text = algolia_result.get("text") or ""
         comments_tree = _collect_comments_tree(
             algolia_result,
@@ -172,6 +191,16 @@ async def enrich_story(
             top_l2_per_l1=top_l2_per_l1,
             comment_max_chars=comment_max_chars,
             comments_total_chars=comments_total_chars,
+        )
+        print(
+            f"💬 HN enrich {item_id}: 取到 {len(comments_tree)} 条顶层评论 "
+            f"({elapsed:.1f}s)"
+        )
+
+    if isinstance(external_markdown_result, Exception):
+        print(
+            f"⚠️ HN enrich {item_id}: 原文抓取失败: "
+            f"{_describe_error(external_markdown_result)}"
         )
 
     link_content = ""

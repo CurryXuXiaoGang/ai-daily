@@ -299,6 +299,8 @@ def load_recent_section_titles(section: str, days: int, data_dir="news-data") ->
          else:
              GET story.url → html_to_markdown → 截断到 link_content_max_chars(默认 50000,p50≈10k)
      - 单 story 任一失败 → 字段留空,metadata 仍传给最终 LLM
+     - 日志:评论抓到时打一行顶层评论条数与耗时;评论抓取、Jina Reader、原文抓取失败各打一行 ⚠️,带异常类型
+       (超时异常的消息是空串),评论抓取另带耗时。只用 ⚠️,不触发 log-watch 建 issue
 
 4. LLM:summarize_hackernews(enriched_stories, config)
    prompt: 对输入的 K 个 story 全部行文（K 通常 = 1）
