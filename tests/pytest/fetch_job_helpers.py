@@ -18,9 +18,9 @@ DEFAULT_SCORE = 50
 
 
 def rss_xml(items):
-    """published 为 datetime、原样写入 pubDate 的字符串，或 None（不写 pubDate）"""
+    """published 为 datetime、原样写入 pubDate 的字符串，或 None（不写 pubDate）；可选第四项是正文 HTML，缺省用标题"""
     parts = []
-    for title, link, published in items:
+    for title, link, published, *body in items:
         if published is None:
             pub = ""
         else:
@@ -28,7 +28,7 @@ def rss_xml(items):
             pub = f"<pubDate>{text}</pubDate>"
         parts.append(
             f"<item><title>{escape(title)}</title><link>{escape(link)}</link>"
-            f"{pub}<description>{escape(title)}</description></item>"
+            f"{pub}<description>{escape(body[0] if body else title)}</description></item>"
         )
     return (
         '<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>'

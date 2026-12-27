@@ -115,3 +115,22 @@ class TestHtmlToMarkdown:
         result = html_to_markdown(html)
         assert "Hello" in result
         assert "World" in result
+
+
+class TestUnresolvableLinks:
+    """base_url 或链接本身不是合法 URL 时，补不了域名的链接原样留着，不抛异常"""
+
+    def test_malformed_base_url_leaves_relative_links_as_they_are(self):
+        html = '<p>见 <a href="/post">文章</a></p>'
+        result = html_to_markdown(html, base_url="https://[SITE]/feed/1")
+        assert result == "见 [文章](/post)"
+
+    def test_malformed_target_does_not_stop_the_other_links_from_being_resolved(self):
+        html = '<a href="//[x">坏</a> <a href="/ok">好</a>'
+        result = html_to_markdown(html, base_url="https://example.com/p")
+        assert result == "[坏](//[x) [好](https://example.com/ok)"
+
+    def test_malformed_base_url_does_not_matter_when_there_is_nothing_to_resolve(self):
+        html = '<a href="https://other.com/page">外链</a>'
+        result = html_to_markdown(html, base_url="https://[SITE]/feed/1")
+        assert result == "[外链](https://other.com/page)"
