@@ -118,7 +118,7 @@ src/                       运行时代码
 ├── config.py              加载 config.json，合并 OPML + add/block，做配置校验
 ├── fetcher.py             RSS 抓取；并发控制、UA 伪装、域名通配符屏蔽；nitter/xcancel 走独立的 requests+Inoreader UA 低并发池；`fetch_all_feeds` 每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），单个订阅源失败不抛出；响应正文按 `errors="replace"` 解码，夹个坏字节不会让整个源这一轮抓不到
 ├── processor.py           HTML → Markdown 转换；相对链接按条目链接补全域名，补不了的（条目链接或链接本身不是合法 URL）原样保留，不抛异常
-├── public_report.py       公开版早报的内容处理(纯函数,见下文「公开版早报」)
+├── public_report.py       公开版早报:内容处理(纯函数)、写公开对象、撤下与重新公开(见下文「公开版早报」)
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合;`load_prompt` 一次扫描填充 `{占位符}`,值里字面的 `{context}` 之类不会被后面的参数再展开
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
 ├── source_health_report.py 沉默订阅源报告:从健康记录里找出最近 N 天每轮都没产出条目的订阅源(纯函数,`silent-sources` 子命令调用)
@@ -176,7 +176,13 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 
 ### 公开版早报
 
-规格见 `docs/specs/005-public-morning-report.md`。目前只有内容处理这一步，**还没有接进早报流程，不写任何公开对象**。
+规格见 `docs/specs/005-public-morning-report.md`；对象格式与缓存头以读取方仓库的 `docs/contracts/daily-digest.md` 为准。开关 `public_report.enabled` 缺省关闭。
+
+- 只挂在早报上，在发送和保存推送文件之后（`src/main.py::_run_morning_push` → `publish_morning_report`）。晚报、即时推送不发布。
+- 写 `public/daily/<日期>.json`（`max-age=300`），再按实有日文件重写 `public/daily/index.json`（`max-age=60`）。日期固定按 Asia/Shanghai。
+- 以下情况不写：开关关着、没有 `STATE_BUCKET`（打一行日志）、当天有撤下记号 `takedown/daily/<日期>.json`。
+- 任何异常（含查记号失败、有读不了的偏好段落、处理后四段全空）都不发布，打 `⚠️`、发一条「公开版异常」通知，任务退出码不变。
+- 撤下与重新公开：`scripts/public_report.py takedown|republish <日期>`。
 
 - `src/public_report.py::build_public_sections(sections, stories, preferences)`：输入四段 Markdown、Hacker News 每条的 enrich 结果和**偏好段落**原文，返回非空的公开版段落和每条规则删改的处数（只有数量）。纯函数，不联网。
 - 处理顺序：HN 按每条实际拿到的评论与正文分四种情况取舍 → 去掉 HN 首条之前的说明、GitHub 末项之后的说明 → 词表整块删除 → 去掉 HTML 注释、YAML 头和第一个 `## ` 标题。
@@ -378,7 +384,7 @@ frontmatter 本身不是合法 YAML 时（例如标题里夹了没转义的引�
 |---|---|---|
 | fetch / push | ECS Fargate（复用已有集群与网络），EventBridge Scheduler 触发一次性任务 | 镜像由 `Dockerfile` 构建；`docker/entrypoint.sh` 拉 config、拉状态、跑任务、回传状态，保留任务退出码 |
 | 反馈服务 | Lightsail 实例 `curry`，systemd 常驻 `dnews-feedback.service`，运行用户 `aidaily` | 机器可被擦掉重建，`scripts/bootstrap-feedback.sh` 幂等 |
-| 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json` | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
+| 状态 | S3 桶 `ai-daily-<账号>-<区域>`：`news-data/`（8 天过期）、`feedback/cursor.json`、`public/daily/`（公开版，不过期）、`takedown/daily/`（撤下记号） | `src/state_sync.py`；只增不删，按内容 MD5 与 ETag 比较；每类文件单一写入方 |
 | 配置与密钥 | config.json（不含凭据）放私有 S3 `config/config.json`；Discord 凭据与 LLM key 放已有的 `common_secret` | 镜像不含 `config.json` 与 `.env`；不新建 Secrets Manager 密钥 |
 | 调度 | `scripts/_gen_schedule.py` 从 `config.json` 的 `schedule` 渲染进 CloudFormation | 改了 `schedule` 必须重新部署；`timezone_hours` 省略时按 UTC。fetch 用 `fetch_interval_minutes` 时渲染成 `FetchSchedule`（`rate(...)`，不带时区），用 `fetch_cron` 时渲染成 `FetchSchedule1…`（`cron(...)`，带同一时区，Scheduler 名 `ai-daily-fetch-N`）；两种模式切换时 CloudFormation 删旧建新 |
 | 部署 | 合并到 `main` 后 GitHub Actions（OIDC）构建 ARM64 镜像并部署 `ai-daily-app` 栈 | 管理员栈 `ai-daily-ci` 一次性部署；部署角色不含 IAM 管理权限 |

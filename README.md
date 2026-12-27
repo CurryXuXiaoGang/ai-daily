@@ -408,6 +408,14 @@ journalctl --namespace=dnews --vacuum-time=1s       # 手动清空命名空间�
 
 机器人会回复 issue 编号和链接。agent 遇到歧义时会在 issue 里评论追问，请在 GitHub 上回复。设计详见 `docs/superpowers/specs/2026-12-11-issue-driven-preferences-design.md`。
 
+### public_report —— 公开版早报（可选，缺省关闭）
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `enabled` | boolean | 早报发送并保存后，另把删掉内部说明的**公开版**写进状态桶 `public/daily/`，供匿名读者读取。只有 JSON 的 `true` 算打开 |
+
+只在云端（设置了 `STATE_BUCKET`）生效，本地运行打开它只会打一行日志。公开前没有人审；上线步骤与撤下命令见 [`deploy/fargate/README.md`](deploy/fargate/README.md)「公开版早报」。
+
 ### sections (早报扩展板块)
 
 仅在当天最早一次 `push_cron` 触发时生效(即「早报」时段)。详细设计见 `docs/extra-sections-design.md`。

@@ -1,4 +1,4 @@
-"""内存版 S3 客户端桩：只实现 state_sync 用到的三个方法，分页大小为 2 以覆盖翻页。"""
+"""内存版 S3 客户端桩：只实现 state_sync 和公开版用到的方法，分页大小为 2 以覆盖翻页。"""
 
 import hashlib
 import io
@@ -13,12 +13,15 @@ class FakeS3:
         self.objects = dict(objects or {})
         self.get_calls = []
         self.put_calls = []
+        self.list_calls = []
+        self.headers = {}  # key -> put_object 带的其他参数
 
     @staticmethod
     def etag(body: bytes) -> str:
         return hashlib.md5(body).hexdigest()
 
     def list_objects_v2(self, Bucket, Prefix="", ContinuationToken=None):
+        self.list_calls.append(Prefix)
         keys = sorted(k for k in self.objects if k.startswith(Prefix))
         start = int(ContinuationToken or 0)
         page = keys[start : start + self.PAGE]
@@ -40,6 +43,11 @@ class FakeS3:
             )
         return {"Body": io.BytesIO(self.objects[Key])}
 
-    def put_object(self, Bucket, Key, Body):
+    def put_object(self, Bucket, Key, Body, **headers):
         self.put_calls.append(Key)
         self.objects[Key] = Body
+        self.headers[Key] = headers
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+        self.headers.pop(Key, None)

@@ -31,6 +31,7 @@ from src.llm import (
     score_batch,
 )
 from src.processor import html_to_markdown
+from src.public_report import publish_morning_report
 from src.push import send_to_platforms
 from src.sections.github.section import run_github_section
 from src.sections.hackernews.section import run_hackernews_section
@@ -55,13 +56,15 @@ from src.storage import (
 )
 
 
-async def notify_llm_errors(stage: str, errors: List[str], config: Dict):
-    """发送简单的 LLM 异常通知"""
+async def notify_llm_errors(
+    stage: str, errors: List[str], config: Dict, heading: str = "LLM异常"
+):
+    """发送简单的异常通知"""
     if not errors:
         return
 
     lines = [
-        "## LLM异常",
+        f"## {heading}",
         "",
         f"stage: {stage}",
         f"time: {now_local(config).strftime('%Y-%m-%d %H:%M:%S')}",
@@ -72,7 +75,7 @@ async def notify_llm_errors(stage: str, errors: List[str], config: Dict):
     try:
         await send_to_platforms("\n".join(lines), config["push"])
     except Exception as e:
-        print(f"⚠️ LLM异常通知发送失败: {e}")
+        print(f"⚠️ {heading}通知发送失败: {e}")
 
 
 def now_local(config: Dict = None) -> datetime:
@@ -405,7 +408,7 @@ async def _run_morning_push(config: Dict):
     # 但保留以便在 insights 失败时作为兜底来源(title 关键词 / lead / highlights)
     rss_md, digest_meta, rss_err = rss_result
     gh_md, gh_err = gh_result
-    hn_md, hn_err, _ = hn_result
+    hn_md, hn_err, hn_stories = hn_result
 
     if gh_err:
         print(f"⚠️ [section_github] {gh_err}")
@@ -447,14 +450,13 @@ async def _run_morning_push(config: Dict):
     else:
         metadata.setdefault("pushTime", now.isoformat())
 
-    final = assemble_with_sentinels(
-        {
-            "rss": rss_md,
-            "github": gh_md,
-            "hackernews": hn_md,
-            "insights": insights_md,
-        }
-    )
+    sections = {
+        "rss": rss_md,
+        "github": gh_md,
+        "hackernews": hn_md,
+        "insights": insights_md,
+    }
+    final = assemble_with_sentinels(sections)
 
     if not final.strip():
         print("ℹ️ 早报无任何段输出,跳过推送")
@@ -472,6 +474,15 @@ async def _run_morning_push(config: Dict):
         push_file, final, rss_count, rss_count, profile="morning", metadata=metadata
     )
     print(f"💾 已保存早报到 {push_file}")
+
+    # 发送和保存之后才写公开版；任何失败都不影响早报本身
+    try:
+        publish_morning_report(config, sections, hn_stories, now)
+    except Exception as e:
+        # 只打 ⚠️：log-watch 按 ❌ / Traceback 建公开的故障 issue
+        error = " ".join(f"{type(e).__name__}: {e}".split())
+        print(f"⚠️ 公开版发布失败: {error}")
+        await notify_llm_errors("public_report", [error], config, heading="公开版异常")
 
 
 async def fetch_loop(config: Dict):

@@ -88,13 +88,20 @@ Resources:
                 Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub arn:aws:s3:::${StateBucketName}/config/config.json
+              - Sid: PublicReportReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub arn:aws:s3:::${StateBucketName}/public/daily/*
               - Sid: NewsDataList
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !Sub arn:aws:s3:::${StateBucketName}
                 Condition:
                   StringLike:
-                    s3:prefix: ["news-data/*"]
+                    # public/daily/ 重写索引；takedown/daily/ 只列举撤下记号，不给读写
+                    s3:prefix: ["news-data/*", "public/daily/*", "takedown/daily/*"]
               - Sid: ReadCommonSecret
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue

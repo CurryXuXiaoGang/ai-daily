@@ -180,6 +180,44 @@ gh workflow run deploy-fargate -f schedules_enabled=true
 - **查看 Fargate 日志**：`aws logs tail /ecs/ai-daily --follow`。
 - **Lightsail 同步**：`systemctl list-timers dnews-feedback-sync.timer`；`journalctl --namespace=dnews -u dnews-feedback-sync.service -n 50`。
 
+## 公开版早报
+
+把删掉内部说明的早报写进状态桶 `public/daily/`，curryxu.com 经自己的 CloudFront 读取（规格 `docs/specs/005-public-morning-report.md`）。**公开前没有人审。** 开关缺省关闭。
+
+### 上线
+
+1. 合并代码，等应用栈自动部署（任务角色拿到 `public/daily/*` 权限）。
+2. 管理员在 `ap-southeast-1` 给状态桶加读取方分发的桶策略：
+
+   ```bash
+   aws cloudformation describe-stacks --stack-name curryxu-com-edge \
+     --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue" --output text
+   aws cloudformation deploy --stack-name ai-daily-ci --template-file deploy/fargate/ci.yaml \
+     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides PublicReaderDistributionId=<分发ID>
+   ```
+
+   读取方换了分发（ID 变化）后要带新 ID 重做这一步。
+3. 线上 `config.aws.json` 加 `"public_report": {"enabled": true}`，按"日常运维"校验并上传。
+4. 次日核对：匿名直接访问 S3 对象返回 403；经 curryxu.com 能读到当天文件；`news-data/`、`takedown/` 下的内容读不到。
+
+### 撤下与重新公开
+
+在仓库根目录用管理员身份运行（两条命令都可重复执行，中途失败重跑一次）：
+
+```bash
+export AWS_DEFAULT_REGION=ap-southeast-1
+uv run --frozen python scripts/public_report.py takedown <YYYY-MM-DD> --bucket <StateBucketName>
+uv run --frozen python scripts/public_report.py republish <YYYY-MM-DD> --bucket <StateBucketName>
+```
+
+- `takedown` 把日文件存成记号 `takedown/daily/<日期>.json`，删日文件，重写索引。之后重跑早报、重新部署、开关开合都不会重新发布，只有 `republish` 能解除。
+- 撤下对重新打开页面的读者 5 分钟内生效。
+- 早报任务正在发布时撤下，日文件可能被重新写出来：避开 08:00 前后几分钟，撤下后隔一会儿核对一次，还在就再执行一遍（此时记号会换成重新写出来的那一份；要保留原件就先把记号下载下来）。
+- 改了内容再公开：下载记号、改好、传回原键，再 `republish`。
+- 当天还没发布就撤下会留空记号，`republish` 只解除拦截，内容等下一次早报写入。
+
+停止全部公开：关开关并删除 `public/`，或撤掉桶策略。
+
 ## 四、排错
 
 | 现象 | 排查 |

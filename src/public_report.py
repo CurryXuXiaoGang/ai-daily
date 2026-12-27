@@ -1,11 +1,27 @@
-"""公开版早报的内容处理（docs/specs/005-public-morning-report.md「代码处理」）。
+"""公开版早报：内容处理、写公开对象、撤下与重新公开（docs/specs/005-public-morning-report.md）。
 
-纯函数，不联网。公开前没有人审，拿不准时一律少发。
+内容处理是纯函数，不联网。公开前没有人审，拿不准时一律少发。
+对象格式以读取方仓库的 docs/contracts/daily-digest.md 为准。
 """
 
+import json
 import re
 from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from src import state_sync
+from src.feedback.preferences import DEFAULT_PREFERENCES_DIR, scan_preferences
+
+DAILY_PREFIX = "public/daily/"
+INDEX_KEY = DAILY_PREFIX + "index.json"
+# 撤下记号放在 public/ 之外，匿名读者访问不到
+MARKER_PREFIX = "takedown/daily/"
+DAY_MAX_AGE = 300
+INDEX_MAX_AGE = 60
+# 日期固定按 Asia/Shanghai（没有夏令时），不跟 schedule.timezone_hours 走
+SHANGHAI = timezone(timedelta(hours=8))
 
 SECTION_KEYS = ("rss", "github", "hackernews", "insights")
 
@@ -345,3 +361,133 @@ def _rank(unit: Tuple[str, List[str]]) -> Optional[int]:
     if kind == "heading":
         return len(_HEADING.match(lines[0]).group(1))
     return 7 if kind == "label" else None
+
+
+# ---- 发布 ----
+
+
+def publish_morning_report(
+    config: Dict, sections: Dict[str, str], stories: Sequence[Dict], now: datetime
+) -> None:
+    """把早报的公开版写进状态桶。开关关着或没有 STATE_BUCKET 时什么都不做。
+
+    失败抛异常，由调用方转成异常通知。
+    """
+    if config.get("public_report", {}).get("enabled") is not True:
+        return
+    bucket = state_sync.state_bucket()
+    if not bucket:
+        print("ℹ️ 公开版: 未设置 STATE_BUCKET，跳过发布")
+        return
+
+    date = now.astimezone(SHANGHAI).date().isoformat()
+    client = state_sync._client()
+    # 查询失败会抛异常：不确定有没有撤下记号时不发布
+    if _exists(client, bucket, _marker_key(date)):
+        print(f"ℹ️ 公开版: {date} 已撤下，不发布（解除用 scripts/public_report.py republish）")
+        return
+
+    public, counts = build_public_sections(sections, stories, _preference_texts(config))
+    print(
+        "🧹 公开版删改: "
+        + (", ".join(f"{rule}={n}" for rule, n in sorted(counts.items())) or "无")
+    )
+    if not public:
+        raise RuntimeError("处理后四段全空，未写任何公开对象")
+
+    day = {
+        "version": 1,
+        "date": date,
+        "publishedAt": datetime.now(SHANGHAI).isoformat(timespec="seconds"),
+        "sections": public,
+    }
+    _put_json(client, bucket, _day_key(date), _encode(day), DAY_MAX_AGE)
+    rewrite_index(client, bucket)
+    print(f"🌐 公开版已写入 {_day_key(date)}")
+
+
+def _preference_texts(config: Dict) -> List[str]:
+    """偏好段落原文。有读不了的偏好段落就抛异常：词表缺了原文时不能发布。"""
+    root = config.get("feedback", {}).get("preferences_dir", DEFAULT_PREFERENCES_DIR)
+    items, errors = scan_preferences(Path(root))
+    broken = [e for e in errors if e.startswith("prefs/")]
+    if broken:
+        raise RuntimeError(f"偏好加载失败: {broken[0]}")
+    return [p.get("text", "") for p in items["pref"]]
+
+
+# ---- 撤下与重新公开 ----
+
+
+def takedown(client, bucket: str, date: str) -> None:
+    """先留记号（内容是撤下前的日文件），再删日文件、重写索引。可重复执行。"""
+    current = _read(client, bucket, _day_key(date))
+    marker = _marker_key(date)
+    # 当天没发布时写空记号；已有非空记号时不能被空的盖掉
+    if current is not None or not _read(client, bucket, marker):
+        client.put_object(Bucket=bucket, Key=marker, Body=current or b"")
+    client.delete_object(Bucket=bucket, Key=_day_key(date))
+    rewrite_index(client, bucket)
+
+
+def republish(client, bucket: str, date: str) -> None:
+    """写回记号里的日文件、重写索引、删记号。可重复执行。"""
+    original = _read(client, bucket, _marker_key(date))
+    if original:
+        _put_json(client, bucket, _day_key(date), original, DAY_MAX_AGE)
+    rewrite_index(client, bucket)
+    client.delete_object(Bucket=bucket, Key=_marker_key(date))
+
+
+# ---- S3 ----
+
+
+def rewrite_index(client, bucket: str) -> None:
+    """按实有的日文件重写索引，不在旧列表上追加。"""
+    names = (
+        obj["Key"][len(DAILY_PREFIX) :]
+        for obj in state_sync._list(client, bucket, DAILY_PREFIX)
+    )
+    dates = sorted(
+        (n[:-5] for n in names if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", n)),
+        reverse=True,
+    )
+    body = _encode({"version": 1, "dates": dates})
+    _put_json(client, bucket, INDEX_KEY, body, INDEX_MAX_AGE)
+
+
+def _day_key(date: str) -> str:
+    return f"{DAILY_PREFIX}{date}.json"
+
+
+def _marker_key(date: str) -> str:
+    return f"{MARKER_PREFIX}{date}.json"
+
+
+def _encode(data: Dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+def _put_json(client, bucket: str, key: str, body: bytes, max_age: int) -> None:
+    client.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=body,
+        ContentType="application/json; charset=utf-8",
+        CacheControl=f"max-age={max_age}",
+    )
+
+
+def _exists(client, bucket: str, key: str) -> bool:
+    return any(o["Key"] == key for o in state_sync._list(client, bucket, key))
+
+
+def _read(client, bucket: str, key: str) -> Optional[bytes]:
+    from botocore.exceptions import ClientError
+
+    try:
+        return client.get_object(Bucket=bucket, Key=key)["Body"].read()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return None
+        raise
