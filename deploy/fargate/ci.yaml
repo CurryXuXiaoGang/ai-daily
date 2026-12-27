@@ -16,6 +16,15 @@ Parameters:
     Type: String
     Default: common_secret
     Description: 含 deepseekapikey 与两个 Discord 键的 JSON 密钥名（DeployRole 只能 DescribeSecret，不能读值）
+  PublicReaderDistributionId:
+    Type: String
+    Default: ""
+    Description: >-
+      读取公开版早报的 CloudFront 分发 ID；留空则不建桶策略。
+      分发换了 ID 要带新值重新部署本栈
+
+Conditions:
+  HasPublicReader: !Not [!Equals [!Ref PublicReaderDistributionId, ""]]
 
 Resources:
   StateBucket:
@@ -39,6 +48,24 @@ Resources:
             Status: Enabled
             Prefix: news-data/
             ExpirationInDays: 8
+
+  # 只让指定分发读 public/*；公共访问阻止保持全开
+  PublicReaderPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: HasPublicReader
+    Properties:
+      Bucket: !Ref StateBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${StateBucket.Arn}/public/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${PublicReaderDistributionId}
 
   Repository:
     Type: AWS::ECR::Repository

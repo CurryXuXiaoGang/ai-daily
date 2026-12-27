@@ -103,6 +103,26 @@ def test_roles_are_new_and_scoped():
     assert "feedback/" not in task
 
 
+def test_task_role_s3_permissions_are_exactly_these():
+    statements = list(_statements(_template()["Resources"]["TaskRole"]))
+    grants = {}
+    listable = None
+    for s in statements:
+        for action in _as_list(s["Action"]):
+            if action == "s3:ListBucket":
+                listable = s["Condition"]["StringLike"]["s3:prefix"]
+            elif action.startswith("s3:"):
+                for resource in _as_list(s["Resource"]):
+                    path = resource["Fn::Sub"].split("${StateBucketName}/")[1]
+                    grants.setdefault(path, set()).add(action)
+    assert grants == {
+        "news-data/*": {"s3:GetObject", "s3:PutObject"},
+        "config/config.json": {"s3:GetObject"},
+        "public/daily/*": {"s3:GetObject", "s3:PutObject"},
+    }
+    assert listable == ["news-data/*", "public/daily/*", "takedown/daily/*"]
+
+
 def test_no_inline_policy_uses_a_bare_wildcard_resource():
     for resource in _template()["Resources"].values():
         for statement in _statements(resource):

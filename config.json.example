@@ -80,6 +80,9 @@
             "enabled": false
         }
     },
+    "public_report": {
+        "enabled": false
+    },
     "feedback": {
         "enabled": false,
         "apiKeyName": "DISCORD_BOT_TOKEN",

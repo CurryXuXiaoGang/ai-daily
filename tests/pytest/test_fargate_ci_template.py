@@ -33,7 +33,11 @@ def _wildcard_actions(statements):
 
 def test_parameters():
     params = load_template(CI_PATH.read_text(encoding="utf-8"))["Parameters"]
-    assert set(params) == {"GitHubSubjectPrefix", "AppStackName", "CommonSecretName"}
+    assert set(params) == {
+        "GitHubSubjectPrefix", "AppStackName", "CommonSecretName",
+        "PublicReaderDistributionId",
+    }
+    assert params["PublicReaderDistributionId"]["Default"] == ""
     assert params["CommonSecretName"]["Default"] == "common_secret"
 
 
@@ -46,7 +50,9 @@ def test_subject_prefix_default_uses_the_immutable_id_format():
 
 
 def test_resources():
-    assert set(_resources()) == {"Repository", "StateBucket", "CfnServiceRole", "DeployRole"}
+    assert set(_resources()) == {
+        "Repository", "StateBucket", "PublicReaderPolicy", "CfnServiceRole", "DeployRole",
+    }
 
 
 def test_state_bucket_is_private_retained_and_expires_news_data():
@@ -168,4 +174,28 @@ def test_service_role_wildcard_resources_are_limited_to_unscopable_actions():
         "ecs:DeregisterTaskDefinition",
         "ecs:DescribeTaskDefinition",
         "logs:DescribeLogGroups",
+    }
+
+
+def test_public_reader_may_only_get_public_objects_through_one_distribution():
+    template = load_template(CI_PATH.read_text(encoding="utf-8"))
+    policy = template["Resources"]["PublicReaderPolicy"]
+    # 没给分发 ID 时不建桶策略
+    assert template["Conditions"][policy["Condition"]] == {
+        "Fn::Not": [{"Fn::Equals": [{"Ref": "PublicReaderDistributionId"}, ""]}]
+    }
+    assert policy["Properties"]["Bucket"] == {"Ref": "StateBucket"}
+    (statement,) = policy["Properties"]["PolicyDocument"]["Statement"]
+    assert statement == {
+        "Effect": "Allow",
+        "Principal": {"Service": "cloudfront.amazonaws.com"},
+        "Action": "s3:GetObject",
+        "Resource": {"Fn::Sub": "${StateBucket.Arn}/public/*"},
+        "Condition": {
+            "StringEquals": {
+                "AWS:SourceArn": {
+                    "Fn::Sub": "arn:aws:cloudfront::${AWS::AccountId}:distribution/${PublicReaderDistributionId}"
+                }
+            }
+        },
     }
