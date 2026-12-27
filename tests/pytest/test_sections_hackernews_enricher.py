@@ -1,5 +1,7 @@
 """测试 HN enrich(Algolia 评论树 + 外链正文)"""
 
+import asyncio
+import re
 import sys
 from pathlib import Path
 from unittest.mock import patch, AsyncMock, MagicMock
@@ -244,3 +246,102 @@ async def test_enrich_total_budget_stops_early():
     # 累计应该在 1500 附近停下(允许多收一条到 ~2000),不应该收全 10*3=30 条
     assert total <= 2000
     assert len(tree) < 10
+
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self):
+        return self._payload
+
+    async def text(self):
+        return str(self._payload)
+
+
+class _FakeSession:
+    """按 URL 前缀应答的假 aiohttp session:值是异常就抛,是 (status, payload) 就返回。"""
+
+    def __init__(self, routes):
+        self.routes = routes
+
+    def get(self, url, **kwargs):
+        for prefix, outcome in self.routes.items():
+            if url.startswith(prefix):
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return _FakeResponse(*outcome)
+        raise AssertionError(f"unexpected url {url}")
+
+
+_ALGOLIA = "https://hn.algolia.com/"
+_JINA = "https://r.jina.ai/"
+_PAGE = "https://example.com/"
+
+
+async def _enrich(routes):
+    story = {"id": "666", "url": "https://example.com/post"}
+    return await enrich_story(
+        session=_FakeSession(routes), story=story, **_kwargs()
+    )
+
+
+@pytest.mark.asyncio
+async def test_comment_timeout_is_logged_with_type_and_elapsed(capsys):
+    # asyncio.TimeoutError 的 str() 是空串,只打消息等于什么都没说
+    enriched = await _enrich(
+        {_ALGOLIA: asyncio.TimeoutError(), _JINA: (200, "body")}
+    )
+
+    assert enriched["top_comments"] == []
+    assert re.search(
+        r"⚠️ HN enrich 666: 评论抓取失败 \(\d+\.\ds\): TimeoutError",
+        capsys.readouterr().out,
+    )
+
+
+@pytest.mark.asyncio
+async def test_comment_http_status_is_logged(capsys):
+    await _enrich({_ALGOLIA: (429, {}), _JINA: (200, "body")})
+
+    out = capsys.readouterr().out
+    assert "评论抓取失败" in out
+    assert "返回 429" in out
+
+
+@pytest.mark.asyncio
+async def test_comment_success_logs_count(capsys):
+    # 成功也要留一行,否则分不清"抓到了但没有评论"和"这段代码没跑到"
+    await _enrich(
+        {
+            _ALGOLIA: (200, {"children": [{"text": "a"}, {"text": "b"}]}),
+            _JINA: (200, "body"),
+        }
+    )
+
+    assert re.search(
+        r"HN enrich 666: 取到 2 条顶层评论 \(\d+\.\ds\)", capsys.readouterr().out
+    )
+
+
+@pytest.mark.asyncio
+async def test_link_failures_log_both_jina_and_direct(capsys):
+    enriched = await _enrich(
+        {
+            _ALGOLIA: (200, {"children": []}),
+            _JINA: (401, ""),
+            _PAGE: asyncio.TimeoutError(),
+        }
+    )
+
+    assert enriched["link_content"] == ""
+    out = capsys.readouterr().out
+    assert re.search(r"⚠️ HN enrich: Jina Reader 失败.*返回 401", out)
+    assert re.search(r"⚠️ HN enrich 666: 原文抓取失败: TimeoutError", out)
