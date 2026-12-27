@@ -100,7 +100,7 @@ async def _run_morning(sample_config, insights_result, digest_meta):
     ), patch(
         "src.main.run_github_section", new=AsyncMock(return_value=("G", None))
     ), patch(
-        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None))
+        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None, []))
     ), patch(
         "src.main.run_insights_section", new=AsyncMock(return_value=insights_result)
     ), patch(

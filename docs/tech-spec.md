@@ -118,6 +118,7 @@ src/                       运行时代码
 ├── config.py              加载 config.json，合并 OPML + add/block，做配置校验
 ├── fetcher.py             RSS 抓取；并发控制、UA 伪装、域名通配符屏蔽；nitter/xcancel 走独立的 requests+Inoreader UA 低并发池；`fetch_all_feeds` 每个订阅源返回一个 `FeedResult`（窗口内的条目，或失败类别），单个订阅源失败不抛出；响应正文按 `errors="replace"` 解码，夹个坏字节不会让整个源这一轮抓不到
 ├── processor.py           HTML → Markdown 转换；相对链接按条目链接补全域名，补不了的（条目链接或链接本身不是合法 URL）原样保留，不抛异常
+├── public_report.py       公开版早报的内容处理(纯函数,见下文「公开版早报」)
 ├── llm.py                 LLM 客户端;批量评分、即时推送生成、汇总生成、错误聚合;`load_prompt` 一次扫描填充 `{占位符}`,值里字面的 `{context}` 之类不会被后面的参数再展开
 ├── storage.py             news-data 文件读写;按日期分片;过期清理
 ├── source_health_report.py 沉默订阅源报告:从健康记录里找出最近 N 天每轮都没产出条目的订阅源(纯函数,`silent-sources` 子命令调用)
@@ -167,11 +168,19 @@ deploy/log-watch/          监控 /ecs/ai-daily 失败日志、建故障 issue �
 早报推送在 RSS 之上扩展三个板块:GitHub 趋势 / Hacker News 热议 / 跨板块洞察。模块结构、数据流与失败降级详见 `docs/extra-sections-design.md`。架构层关键约束:
 
 - 仅在当天 `schedule.push_cron` 列表里最早那次触发时启用(单条 cron 时每次都启用),其余时段维持纯 RSS 行为
-- 各板块封装为 `src/sections/<board>/section.py::run_xxx_section(config, now) -> (markdown, error)`
+- 各板块封装为 `src/sections/<board>/section.py::run_xxx_section(config, now) -> (markdown, error)`；Hacker News 另外多返回每条 story 的 enrich 结果
 - `push_job` 用 `asyncio.gather` 并发跑 RSS / GH / HN,串行接 insights;最后用 `<!-- SECTION:xxx BEGIN/END -->` sentinel 包入 push 文件
 - 仅 RSS 失败会让 push_job 整体退出非 0;其余板块失败 → 板块整段省略 + 告警
 
 新增持久化文件:`news-data/trending-history.json`(GH 已查阅 repo 索引,按 `filter.keep_days` 过期)
+
+### 公开版早报
+
+规格见 `docs/specs/005-public-morning-report.md`。目前只有内容处理这一步，**还没有接进早报流程，不写任何公开对象**。
+
+- `src/public_report.py::build_public_sections(sections, stories, preferences)`：输入四段 Markdown、Hacker News 每条的 enrich 结果和**偏好段落**原文，返回非空的公开版段落和每条规则删改的处数（只有数量）。纯函数，不联网。
+- 处理顺序：HN 按每条实际拿到的评论与正文分四种情况取舍 → 去掉 HN 首条之前的说明、GitHub 末项之后的说明 → 词表整块删除 → 去掉 HTML 注释、YAML 头和第一个 `## ` 标题。
+- 四个板块提示词同时要求不写跳过说明、缺数据说明、偏好与规则，没有评论时不写讨论总结。提示词在生成阶段生效，推送平台收到的早报也跟着变。
 
 ### 汇总推送的正文顶部要点
 

@@ -52,7 +52,7 @@ def _cfg() -> dict:
 async def test_disabled_returns_empty():
     cfg = _cfg()
     cfg["sections"]["hackernews"]["enabled"] = False
-    md, err = await run_hackernews_section(cfg, now=None)
+    md, err, stories = await run_hackernews_section(cfg, now=None)
     assert md == ""
     assert err is None
 
@@ -69,7 +69,7 @@ async def test_select_empty_returns_silent():
         "src.llm.select_ai_related_hn",
         new=AsyncMock(return_value=([], None)),
     ):
-        md, err = await run_hackernews_section(cfg, now=None)
+        md, err, stories = await run_hackernews_section(cfg, now=None)
     assert md == ""
     assert err is None
 
@@ -94,9 +94,10 @@ async def test_happy_path():
         "src.llm.summarize_hackernews",
         new=AsyncMock(return_value=("## HN md", None)),
     ):
-        md, err = await run_hackernews_section(cfg, now=None)
+        md, err, stories = await run_hackernews_section(cfg, now=None)
     assert md == "## HN md"
     assert err is None
+    assert stories == enriched
 
 
 @pytest.mark.asyncio
@@ -106,6 +107,6 @@ async def test_scrape_failure_returns_error():
         "src.sections.hackernews.section.fetch_frontpage",
         new=AsyncMock(side_effect=RuntimeError("net")),
     ):
-        md, err = await run_hackernews_section(cfg, now=None)
+        md, err, stories = await run_hackernews_section(cfg, now=None)
     assert md == ""
     assert "net" in err
