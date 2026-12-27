@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from src.public_report import build_public_sections
@@ -241,6 +243,32 @@ def test_hn_only_words_are_kept_in_other_sections():
     md = hn(block().replace("要点甲", "本批数据缺正文"))
     out = build_hn(md, [story()])
     assert "本批" not in out and "要点乙" in out
+
+
+LINK_LINE = (
+    "🔗 [原文](https://alpha.example/post) · "
+    "[HN 讨论页](https://news.ycombinator.com/item?id=1)"
+)
+
+
+@pytest.mark.parametrize("gap", ["\n\n", "\n"])
+def test_emptied_discussion_label_is_dropped_and_link_line_stays(gap):
+    md = hn(
+        "### Alpha ships\n\n100 pts · 20 comments\n\n"
+        "**📌 内容总结**\n\n- 正文说了一件事。\n\n"
+        "**💬 讨论总结**\n\n- 本次输入没有评论。" + gap + LINK_LINE
+    )
+    out = build_hn(md, [story()])
+    assert "讨论总结" not in out
+    assert "正文说了一件事" in out and out.endswith(LINK_LINE)
+
+
+def test_emptied_content_label_is_dropped_when_there_are_no_comments():
+    md = hn(block().replace("要点甲", "本批甲").replace("要点乙", "本批乙")
+            .replace("关注甲", "本批丙"))
+    out = build_hn(md, [story(comments=False)])
+    assert "内容总结" not in out
+    assert out.startswith("### Alpha ships") and out.endswith(LINK_LINE)
 
 
 def test_rewritten_entry_also_goes_through_word_list():

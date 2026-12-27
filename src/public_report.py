@@ -297,6 +297,8 @@ def _split_units(text: str) -> List[Tuple[str, List[str]]]:
             kind = "separator"
         elif _LIST_ITEM.match(line):
             kind = "item"
+        elif line.startswith("🔗"):
+            kind = "link"
         elif line.lstrip().startswith(">"):
             kind = "quote"
         else:
@@ -343,7 +345,12 @@ def _drop_words(text: str, words: Sequence[str], counts: Counter) -> str:
         body = []
         for j in range(i + 1, len(units)):
             other = _rank(units[j])
-            if (other is not None and other <= rank) or units[j][0] == "separator":
+            # 链接行属于整条新闻，不算小节标题下的内容
+            if (
+                (other is not None and other <= rank)
+                or units[j][0] == "separator"
+                or (units[i][0] == "label" and units[j][0] == "link")
+            ):
                 break
             if units[j][0] != "blank":
                 body.append(j)
