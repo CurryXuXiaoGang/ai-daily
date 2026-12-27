@@ -280,8 +280,16 @@ class TestCli:
 
 class TestSourceHealthSync:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "first_run, rounds_per_day",
+        [
+            pytest.param((12, 0), [[1, 1]], id="same-day"),
+            # 第二轮落在次日：健康记录按配置时区的日期分文件
+            pytest.param((23, 55), [[1], [1]], id="across-midnight"),
+        ],
+    )
     async def test_health_records_survive_across_fetch_tasks_through_s3(
-        self, tmp_path, monkeypatch, sample_config
+        self, tmp_path, monkeypatch, sample_config, first_run, rounds_per_day
     ):
         import copy
         from datetime import datetime, timedelta, timezone
@@ -289,7 +297,10 @@ class TestSourceHealthSync:
         from tests.pytest.fetch_job_helpers import FetchJobHarness
 
         s3 = FakeS3()
-        now = datetime.now(timezone.utc)
+        # 固定钟点，日期取昨天：抓取任务按真实时间清理过期文件，写死日期迟早会被删掉
+        tz = timezone(timedelta(hours=sample_config["schedule"]["timezone_hours"]))
+        hour, minute = first_run
+        now = (datetime.now(tz) - timedelta(days=1)).replace(hour=hour, minute=minute)
         sample_config["schedule"]["fetch_interval_minutes"] = 60
 
         # 每个抓取任务是一个全新的容器：拉状态 → 跑一轮 → 回传
@@ -302,6 +313,8 @@ class TestSourceHealthSync:
             await h.run(now=run_at)
             state_sync.push(BUCKET, "news-data/", h.data_dir, client=s3)
 
-        [key] = [k for k in s3.objects if "source-health-" in k]
-        rounds = [json.loads(line) for line in s3.objects[key].decode().splitlines()]
-        assert [r["feeds"][0]["entries"] for r in rounds] == [1, 1]
+        keys = sorted(k for k in s3.objects if "source-health-" in k)
+        assert [
+            [json.loads(line)["feeds"][0]["entries"] for line in s3.objects[k].decode().splitlines()]
+            for k in keys
+        ] == rounds_per_day
