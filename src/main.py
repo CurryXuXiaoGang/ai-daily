@@ -405,7 +405,7 @@ async def _run_morning_push(config: Dict):
     # 但保留以便在 insights 失败时作为兜底来源(title 关键词 / lead / highlights)
     rss_md, digest_meta, rss_err = rss_result
     gh_md, gh_err = gh_result
-    hn_md, hn_err = hn_result
+    hn_md, hn_err, _ = hn_result
 
     if gh_err:
         print(f"⚠️ [section_github] {gh_err}")
@@ -691,7 +691,7 @@ async def cmd_hackernews(config: Dict) -> int:
     """单独跑一次 Hacker News 板块,打印结果不推送"""
     print("🟧 Hacker News 单板块运行")
     try:
-        md, err = await run_hackernews_section(config, now=now_local(config))
+        md, err, _ = await run_hackernews_section(config, now=now_local(config))
     except Exception as e:
         print(f"❌ Hacker News 板块失败: {e}")
         return 1

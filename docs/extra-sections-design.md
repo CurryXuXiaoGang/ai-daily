@@ -272,7 +272,7 @@ def load_recent_section_titles(section: str, days: int, data_dir="news-data") ->
 
 ### 5.3 Hacker News 模块
 
-`src/sections/hackernews/section.py::run_hackernews_section(config, now) -> (str, Optional[str])`：
+`src/sections/hackernews/section.py::run_hackernews_section(config, now) -> (str, Optional[str], List[Dict])`：
 
 ```
 1. 抓首页(HTML)
@@ -283,7 +283,7 @@ def load_recent_section_titles(section: str, days: int, data_dir="news-data") ->
 2. 轻 LLM 初筛:select_ai_related_hn
    输入: 30 条 frontpage 元数据(无正文)
    输出: K = sections.hackernews.select_k 个 story id(默认 K=1)
-   if K 个为空 → return ("", None)                    # 静默
+   if K 个为空 → return ("", None, [])                # 静默
 
 3. 并发 enrich 选中的 K 个 story
    async for story in selected:
@@ -306,7 +306,7 @@ def load_recent_section_titles(section: str, days: int, data_dir="news-data") ->
    prompt: 对输入的 K 个 story 全部行文（K 通常 = 1）
    不传 recent_section_titles
 
-5. 返回 (markdown, error)
+5. 返回 (markdown, error, enriched)    # enriched 供公开版早报判断每条拿到了什么
 ```
 
 **Algolia API 接口**：

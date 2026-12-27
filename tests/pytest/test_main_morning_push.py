@@ -53,7 +53,7 @@ async def test_assembles_all_four_sections(sample_config):
     ), patch(
         "src.main.run_github_section", new=AsyncMock(return_value=("G", None))
     ), patch(
-        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None))
+        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None, []))
     ), patch(
         "src.main.run_insights_section",
         new=AsyncMock(return_value=("I", _insights_meta(), None)),
@@ -83,7 +83,7 @@ async def test_rss_failure_raises_to_caller(sample_config):
     ), patch(
         "src.main.run_github_section", new=AsyncMock(return_value=("G", None))
     ), patch(
-        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None))
+        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None, []))
     ), patch(
         "src.main.notify_llm_errors", new=AsyncMock()
     ):
@@ -105,7 +105,7 @@ async def test_section_failure_degrades_to_omission(sample_config):
     ), patch(
         "src.main.run_github_section", new=AsyncMock(return_value=("", "gh down"))
     ), patch(
-        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None))
+        "src.main.run_hackernews_section", new=AsyncMock(return_value=("H", None, []))
     ), patch(
         "src.main.run_insights_section",
         new=AsyncMock(return_value=("I", _insights_meta(), None)),
